@@ -85,3 +85,33 @@ test("pnpm pack lists the library and none of the compiled examples", (context) 
   assert.match(listing, /dist\/src\/index\.js/u);
   assert.doesNotMatch(listing, /dist\/examples\//u);
 });
+
+// The device persistence backends need the disk, so they sit in their own folder and get their own rules.
+// They may use node:fs, node:path, node:crypto, node:os and node:sqlite (types only). They may not use the
+// network, child processes or workers, a computed import, or a browser store.
+test("the device persistence examples use the disk but nothing else beyond the library", () => {
+  const dir = path.join(EXAMPLES, "device-persistence");
+  const files = readdirSync(dir).filter((name) => name.endsWith(".ts"));
+  assert.ok(files.length >= 3, "the backends and the suite are there to be checked");
+  const allowed = new Set(["../../src/index.js", "node:test", "node:assert/strict", "node:crypto", "node:fs/promises", "node:path", "node:sqlite"]);
+  for (const name of files) {
+    const text = readFileSync(path.join(dir, name), "utf8");
+    assert.deepEqual(hiddenLoads(text), [], name);
+    for (const specifier of specifiers(text)) {
+      const sibling = specifier.startsWith("./") && !specifier.slice(2).includes("/");
+      assert.ok(allowed.has(specifier) || sibling, `${name}: ${specifier}`);
+    }
+    assert.doesNotMatch(text, /\bfetch\s*\(|XMLHttpRequest|WebSocket|node:(?:http|https|http2|net|tls|dgram|dns|child_process|worker_threads|cluster)/u, name);
+    assert.doesNotMatch(text, /\bdocument\.|\bwindow\.|\bindexedDB\b/u, name);
+  }
+  // node:sqlite is only ever a type import here, so loading the module never loads it.
+  const sqliteSource = readFileSync(path.join(dir, "sqlite-device-record-store.ts"), "utf8");
+  assert.match(sqliteSource, /^import type \{ DatabaseSync \} from "node:sqlite";$/mu);
+  assert.doesNotMatch(sqliteSource, /^import (?!type)[^\n]*node:sqlite/mu);
+});
+
+test("the package source does not import node:fs, node:sqlite or an IndexedDB global for device storage", () => {
+  const source = readFileSync(path.join(ROOT, "src", "recommendation", "device-record-store.ts"), "utf8");
+  assert.doesNotMatch(source, /from\s+["']node:(?!crypto)/u);
+  assert.doesNotMatch(source, /\bindexedDB\b|\bIDBFactory\b|node:sqlite|node:fs/u);
+});

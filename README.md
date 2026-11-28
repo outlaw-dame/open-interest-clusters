@@ -126,7 +126,7 @@ The candidate/onboarding dependency chain is now:
 7. **Phase 5 — First-session recommendation orchestrator — COMPLETE** (`#126`)
 8. **Phase 6 — Generalized recommendation action-plan contracts — COMPLETE** (`d66c76b`; the onboarding hashtag-follow plan is unchanged)
 9. **Phase 7 — Onboarding lifecycle and refresh — COMPLETE** (`#128` to `#140`, with the 0.4.0 release bump in `#141`; see [`docs/phase7-onboarding-lifecycle.md`](docs/phase7-onboarding-lifecycle.md))
-10. **Phase 8 — Reference onboarding integration and UX examples — MERGED (PR #142)** (reference flow, fakes, view models and tests are done. The evidence display separates candidates checked with a provider, candidates the app itself vouches for (no badge) and candidates that were not checked; UX copy, accessibility and IndexedDB/SQLite shape are guidance only; real provider adapters, real device persistence backends, ATProto spaces adapters and a richer structured explanation type are not done. Dependency-free HTTP signature, `eddsa-jcs-2022` object proof and single-record ATProto repo proof checks landed afterward, see [`docs/proof-verification.md`](docs/proof-verification.md). For the examples, see [`examples/README.md`](examples/README.md) and [`docs/phase8-reference-onboarding.md`](docs/phase8-reference-onboarding.md))
+10. **Phase 8 — Reference onboarding integration and UX examples — MERGED (PR #142)** (reference flow, fakes, view models and tests are done. The evidence display separates candidates checked with a provider, candidates the app itself vouches for (no badge) and candidates that were not checked; UX copy, accessibility and IndexedDB/SQLite shape are guidance only; further real provider adapters beyond the one noted after this list, an IndexedDB device persistence backend and ATProto spaces adapters are not done (a structured explanation type now exists). Dependency-free HTTP signature, `eddsa-jcs-2022` object proof and single-record ATProto repo proof checks landed afterward, see [`docs/proof-verification.md`](docs/proof-verification.md). For the examples, see [`examples/README.md`](examples/README.md) and [`docs/phase8-reference-onboarding.md`](docs/phase8-reference-onboarding.md)). Unreleased: a first read-only provider source exists, the Mastodon public directory and trending tags candidate source, tested with a fake transport only and returning unverified hints; see [`docs/mastodon-public-directory-source.md`](docs/mastodon-public-directory-source.md)
 
 The idempotent signal ledger/retraction layer predates this sequence and is already implemented; it is not Phase 4.
 
@@ -152,7 +152,7 @@ See:
 
 Outside the primary Phase 7-8 dependency chain:
 
-- reference IndexedDB/SQLite or equivalent device-local persistence;
+- an IndexedDB device-local backend; a storage shape, conformance suite and file and `node:sqlite` example stores now exist, see [`docs/device-persistence.md`](docs/device-persistence.md);
 - broader generic Solid Pod reference composition beyond ActivityPods-specific support;
 - verified cross-protocol equivalence where independently provable;
 - privacy-safe health/freshness observability;

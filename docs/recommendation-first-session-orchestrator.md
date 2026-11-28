@@ -31,7 +31,7 @@ engine.readProfile(subjectId)
 
 The result is frozen and contains `requestId`, `subjectId`, `profileUpdatedAt`, `profileSignalCount`, `discoveredCandidateCount`, `eligibleCandidateCount`, `eligibilityFailureCount`, `sourceFailures`, and `recommendations`.
 
-Each recommendation carries the full normalized `candidate`, the `score`, `rank`, score `components`, and an `explanation` when one was resolved. The orchestrator maps every served result back to exactly one generated candidate through the scoring-input binding. If serving returns an identity that was not scored, `execute` throws instead of guessing.
+Each recommendation carries the full normalized `candidate`, the `score`, `rank`, score `components`, an `explanation` when one was resolved, and a `structuredExplanation` (see `structured-explanation.ts`) when one could be built. The structured form lists the matched profile targets, source kinds, score parts and verification state. It leaves out source IDs, URLs, native IDs, eligibility reasons and moderation state. The orchestrator maps every served result back to exactly one generated candidate through the scoring-input binding. If serving returns an identity that was not scored, `execute` throws instead of guessing.
 
 The result does not include profile contents or moderation state, only the signal count and last-updated timestamp.
 

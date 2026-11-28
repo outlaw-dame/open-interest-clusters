@@ -28,7 +28,7 @@ Every verifier returns a frozen object and never throws on bad input. A failure 
 
 The verifiers do no network I/O. You provide:
 
-- **The key.** For HTTP signatures and object proofs this is an injected resolver function: `resolveKey({ keyId, standard })` and `resolveVerificationMethod(url)`. It may be async. A throw or rejection becomes `key_resolution_failed`. Fetching an actor document to read its key needs an SSRF-safe fetcher (no private address ranges, bounded size and time, a redirect policy, a response type check). That fetcher is not part of this change. A read-only public JSON fetcher with those limits exists on a separate branch, and this work does not depend on it. Until it is merged, use your own.
+- **The key.** For HTTP signatures and object proofs this is an injected resolver function: `resolveKey({ keyId, standard })` and `resolveVerificationMethod(url)`. It may be async. A throw or rejection becomes `key_resolution_failed`. Fetching an actor document to read its key needs an SSRF-safe fetcher (no private address ranges, bounded size and time, a redirect policy, a response type check). The verifiers do not fetch anything themselves. A read-only public JSON fetcher with those limits, `createPublicJsonFetcher`, is now on main, but nothing here is connected to it yet. It accepts `application/json` responses only, so it will refuse actor documents served as `application/activity+json` until that is decided, and its limit is that it checks names, not resolved addresses (see its changelog entry). Fetching keys and actor documents for the verifiers is a follow-up. Until then, supply your own resolver.
 - **The DID document** for repo proofs, passed as `didDocument`. The verifier checks that its `id` is the DID and that exactly one `#atproto` Multikey method exists. It does not fetch it, check the PLC audit log or follow key rotation.
 - **The clock** (`now`, RFC 3339) and your freshness limits.
 - **The identity the object claims** for object proofs (`expectedController`). Without that check anyone could sign with their own key and point `verificationMethod` at it.
@@ -160,7 +160,7 @@ Done is not the same as complete, so here is what is still open.
 
 **HTTP signatures**
 
-- A key fetcher for actor documents and `publicKeyPem` that is SSRF-safe, plus a cache with a short TTL and a key rotation story. This depends on the public JSON fetcher branch being merged.
+- A key fetcher for actor documents and `publicKeyPem` that is SSRF-safe, plus a cache with a short TTL and a key rotation story. The public JSON fetcher from the Mastodon source work is on main and is the likely base, but it is not wired to the verifiers, and it needs a decision on accepting `application/activity+json` and `application/did+json` responses.
 - Mastodon-style Linked Data Signatures (`RsaSignature2017`, still sent by older servers) and `eddsa-rdfc-2022` need RDF Dataset Canonicalization, which means a JSON-LD processor and a safe context loader. That is a dependency decision. It was not attempted.
 - The RFC 9421 pieces listed under "Not done" above.
 - A shared nonce or activity-id replay store. The hook is there and the store is yours.

@@ -56,7 +56,7 @@ Subject-level recommendation state is permitted by policy only in device-owned l
 | First-session recommendation orchestration | **Implemented** (PR #126); see [`recommendation-first-session-orchestrator.md`](recommendation-first-session-orchestrator.md) |
 | Generalized recommendation action-plan contracts | **Implemented** (d66c76b); non-executable, gated on eligibility and verified provider capability. The onboarding hashtag-follow plan remains separate. See [`recommendation-candidate-action-plans.md`](recommendation-candidate-action-plans.md) |
 | Onboarding lifecycle/refresh composition | **Implemented** (merged in PRs #128 to #140, released in 0.4.0 through the bump in PR #141); see [`phase7-onboarding-lifecycle.md`](phase7-onboarding-lifecycle.md) |
-| Reference onboarding integration/UX examples | **Implemented** (PR #142): runnable examples with in-memory stores and fake providers, plus tests. UX copy, accessibility and IndexedDB/SQLite shape are guidance only. Real provider adapters, real device persistence backends and ATProto spaces adapters are not done. Proof checks that came after it (HTTP signatures, object proofs, one ATProto record from a signed repo) are described in [`proof-verification.md`](proof-verification.md). See [`phase8-reference-onboarding.md`](phase8-reference-onboarding.md) |
+| Reference onboarding integration/UX examples | **Implemented** (PR #142): runnable examples with in-memory stores and fake providers, plus tests. UX copy, accessibility and IndexedDB/SQLite shape are guidance only. Further real provider adapters, an IndexedDB device persistence backend (file and `node:sqlite` example stores exist, see [`device-persistence.md`](device-persistence.md)) and ATProto spaces adapters are not done. Proof checks that came after it (HTTP signatures, object proofs, one ATProto record from a signed repo) are described in [`proof-verification.md`](proof-verification.md). See [`phase8-reference-onboarding.md`](phase8-reference-onboarding.md) |
 | Turnkey operator service | Not implemented and not required for local-first use |
 
 ## Implemented pipeline
@@ -284,7 +284,7 @@ See [`current-roadmap-status.md`](current-roadmap-status.md) for the phase ledge
 
 Outside the primary candidate/onboarding dependency chain:
 
-- reference IndexedDB/SQLite or equivalent device-local persistence;
+- an IndexedDB device-local backend (a file store and a `node:sqlite` store exist as examples);
 - broader generic Solid Pod reference composition beyond ActivityPods-specific support;
 - verified cross-protocol equivalence where independently provable, without privacy laundering;
 - privacy-safe health/freshness observability;

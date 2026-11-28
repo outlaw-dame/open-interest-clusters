@@ -9,7 +9,8 @@ import type {
   RecommendationEvidenceVerification,
   RecommendationFirstSessionRecommendation,
   RecommendationFirstSessionResult,
-  RecommendationOnboardingSelectionRecord
+  RecommendationOnboardingSelectionRecord,
+  RecommendationStructuredExplanation
 } from "../src/index.js";
 
 export const REASON_COPY = Object.freeze({
@@ -33,37 +34,52 @@ function fill(template: string, values: Readonly<Record<string, string>>): strin
   return template.replace(/\{(\w+)\}/gu, (_match, name: string) => values[name] ?? "");
 }
 
-/** A candidate relates to a picked topic when it names the topic itself or one of the topic's tags. */
-function matchesTopic(candidate: RecommendationCandidate, topicId: string, catalog: RecommendationCatalogIndex): boolean {
-  if (candidate.metadata.canonicalInterestIds.includes(topicId)) return true;
-  const tags = catalog.canonicalTagIdsByTopicId.get(topicId) ?? [];
-  return candidate.metadata.tags.some((tag) => tags.includes(tag));
+function normalizedKey(value: string): string {
+  return value.normalize("NFKC").toLocaleLowerCase("en-US");
 }
 
 /**
- * Builds the reason from the candidate's provenance and the user's own picks, because the engine's
- * `explanation.summary` is generic and does not name them. If neither source gives a reason it says
- * less instead of making one up.
+ * A picked topic shows up in the explanation as a matched canonical interest with the topic's id, or as a
+ * matched hashtag or keyword that is one of the topic's tags. The engine decided the match. This only
+ * names it, and only for topics the user actually picked.
+ */
+function pickedTopicIds(
+  explanation: RecommendationStructuredExplanation,
+  selection: Pick<RecommendationOnboardingSelectionRecord, "selectedTopicIds">,
+  catalog: RecommendationCatalogIndex
+): string[] {
+  const interests = new Set(explanation.matchedTargets.filter((target) => target.kind === "canonical_interest").map((target) => target.key));
+  const tags = new Set(explanation.matchedTargets.filter((target) => target.kind !== "canonical_interest" && target.kind !== "entity").map((target) => normalizedKey(target.key)));
+  return selection.selectedTopicIds.filter((id) =>
+    interests.has(id) || (catalog.canonicalTagIdsByTopicId.get(id) ?? []).some((tag) => tags.has(normalizedKey(tag)))
+  );
+}
+
+/**
+ * Picks the wording from the engine's structured explanation and the user's own picks. The reason codes
+ * and source kinds come from the engine. This function only chooses a copy key and fills in names. If the
+ * recommendation has no structured explanation, or it says nothing specific, the wording stays generic
+ * instead of guessing.
  */
 export function explainRecommendation(
-  recommendation: Pick<RecommendationFirstSessionRecommendation, "candidate">,
+  recommendation: Pick<RecommendationFirstSessionRecommendation, "structuredExplanation">,
   selection: Pick<RecommendationOnboardingSelectionRecord, "selectedTopicIds">,
   catalog: RecommendationCatalogIndex
 ): RecommendationReason {
-  const { candidate } = recommendation;
-  const pickedTopics = selection.selectedTopicIds
-    .filter((id) => matchesTopic(candidate, id, catalog))
-    .map((id) => catalog.topicsById.get(id)?.label ?? id);
-  const curated = candidate.provenance.find((item) => item.kind === "curated_account_set" || item.kind === "starter_pack");
-  const hintOnly = candidate.provenance.length > 0 && candidate.provenance.every((item) => item.kind === "third_party_directory_hint");
-  const topic = pickedTopics[0];
+  const explanation = recommendation.structuredExplanation;
+  const topic = explanation === undefined
+    ? undefined
+    : pickedTopicIds(explanation, selection, catalog).map((id) => catalog.topicsById.get(id)?.label ?? id)[0];
+  const curator = explanation?.sources.find((source) => source.curator !== undefined)?.curator;
+  const curated = explanation?.reasonCodes.includes("from_curated_collection") === true;
+  const hintOnly = explanation?.reasonCodes.includes("directory_hint_only") === true;
 
   let copyKey: ReasonCopyKey = "generic";
   let values: Record<string, string> = {};
   if (topic !== undefined && hintOnly) { copyKey = "directory_hint_topic"; values = { topic }; }
-  else if (topic !== undefined && curated !== undefined) { copyKey = "picked_topic_and_set"; values = { topic }; }
+  else if (topic !== undefined && curated) { copyKey = "picked_topic_and_set"; values = { topic }; }
   else if (topic !== undefined) { copyKey = "picked_topic"; values = { topic }; }
-  else if (curated?.curator !== undefined) { copyKey = "curated_set"; values = { curator: curated.curator }; }
+  else if (curated && curator !== undefined) { copyKey = "curated_set"; values = { curator }; }
   else if (hintOnly) copyKey = "directory_hint";
   return Object.freeze({ copyKey, values: Object.freeze(values), text: fill(REASON_COPY[copyKey], values) });
 }

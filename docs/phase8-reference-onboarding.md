@@ -18,7 +18,7 @@ The flow the examples cover, in order:
 1. Topic and tag selection from the global catalog, with the sensitive-topic opt-in.
 2. Consent policy creation, then `applySelection` on the onboarding lifecycle.
 3. First-session recommendations for accounts, feeds, lists, starter packs, labelers and topics.
-4. An explanation for each recommendation, built from candidate provenance.
+4. An explanation for each recommendation, built from the structured explanation.
 5. Action plan creation, then confirmation by the user.
 6. Edit, remove and withdraw selections, and refresh after candidate facts change.
 7. Moving the stored profile between the device and a user-owned pod.
@@ -55,7 +55,7 @@ This doc ships (the package includes `docs`). The examples do not. The doc shoul
 
 Both are **Code**. The existing tests already build such adapters, for example `MemoryAdapter` in `tests/recommendation-profile-persistence-transition.test.ts`. A device-owned manifest uses `authority: "device_owned"` and `processingBoundary: "local_only"`. A pod manifest uses `authority: "user_owned"` and `processingBoundary: "server_allowed"`. Any other pairing is refused.
 
-**IndexedDB and SQLite are guidance only.** The package has no runtime dependency for either, and Node has no IndexedDB. A real backend cannot be written, run or tested here without adding a dependency or a browser harness, and a fake would claim more than it proves. This doc describes the shape and the examples do not implement it:
+**IndexedDB and SQLite are guidance in this phase.** The package has no runtime dependency for either, and Node has no IndexedDB. A real backend cannot be written, run or tested here without adding a dependency or a browser harness, and a fake would claim more than it proves. This doc describes the shape and the Phase 8 examples do not implement it. A later change added a concrete storage shape, a conformance suite and file and `node:sqlite` example stores, described in [`device-persistence.md`](device-persistence.md). The notes below are still the right starting point for an IndexedDB or SQLite backend:
 
 - One object store or table keyed by the `subjectKey` string the engine hands to the adapter. Store the record as the engine gives it. Do not reshape it.
 - `readProfileRecord` returns `null` when nothing is stored. The engine validates whatever comes back, so a damaged row is rejected, not trusted.
@@ -103,13 +103,22 @@ An eligibility check that throws is counted in `eligibilityFailureCount` and the
 
 The `explanation` on a recommendation is a `RecommendationExplanation` with a generic `summary` such as "Ranked using explicit local interests", a list of numeric components and a confidence. It does not name the topic the user chose or the pack the account came from.
 
-The structured facts for a wording like the roadmap's examples are on `recommendation.candidate`:
+Each recommendation also has an optional `structuredExplanation` (`RecommendationStructuredExplanation`, `src/recommendation/structured-explanation.ts`). The first-session orchestrator builds it for every served candidate and the reference reads it instead of looking at the candidate again. It holds:
+
+- `reasonCodes`: any of `matched_canonical_interest`, `matched_hashtag`, `matched_keyword`, `matched_entity`, `language_compatible`, `from_curated_collection`, `directory_hint_only`, in a fixed order.
+- `matchedTargets`: the profile targets the candidate matched (`kind`, `key`, `weight`), strongest first, at most 16. These are profile targets, so a target may come from a pick or from later signals. The reference only names topics the user picked.
+- `sources`: distinct source kinds with their trust boundary and an optional public `curator` label, at most 8. No source IDs, item IDs or URLs.
+- `language`, `scoreComponents` (non-zero parts only), `candidateKind` and `verification` (`state` and `authority`).
+
+It never holds eligibility or moderation reasons, consent data, native IDs or URIs. It is for the person who sees the recommendation and should not be sent to a provider. The old `explanation` is unchanged and still comes from `resolveExplanations`. A candidate whose data does not fit the bounds is served without a `structuredExplanation` instead of failing the session, so treat a missing value as "no detail".
+
+The older facts are still on `recommendation.candidate` if you need more than the explanation gives:
 
 - `candidate.provenance[]`: each entry has `kind` (for example `onboarding_interest_match`, `curated_account_set`, `starter_pack`, `labeler_discovery`, `featured_hashtag`), `sourceId`, `observedAt`, `trustBoundary`, and optionally `sourceItemId`, `curator` and `sourceUrl`.
 - `candidate.metadata`: `displayName`, `summary`, `canonicalInterestIds`, `tags`, `languages`.
 - the candidate's verification state: `unverified_hint`, `source_asserted`, `authority_verified` or `canonical`.
 
-The application turns those into a sentence and localizes it. The library does not generate user-facing text, which matches the roadmap ("applications remain responsible for final wording and localization"). The reference has a small `explainRecommendation(recommendation, selection, catalog)` function (`examples/view-models.ts`) that maps provenance and the user's picks to a copy key, and keeps the copy in a plain table so it is easy to replace.
+The application turns those into a sentence and localizes it. The library does not generate user-facing text, which matches the roadmap ("applications remain responsible for final wording and localization"). The reference has a small `explainRecommendation(recommendation, selection, catalog)` function (`examples/view-models.ts`) that maps the structured explanation and the user's picks to a copy key, and keeps the copy in a plain table so it is easy to replace.
 
 ### Lifecycle (**Code**)
 
@@ -259,7 +268,7 @@ The reference has no UI, so this is advice for adopters, not something the examp
 ## Out of scope
 
 - Real provider adapters or live calls to Mastodon, Pixelfed, Loops, Bluesky or ActivityPods servers from the examples.
-- Real device persistence backends (IndexedDB, SQLite, OPFS, file storage). Guidance only.
+- Real device persistence backends (IndexedDB, SQLite, OPFS, file storage). Not part of Phase 8. See [`device-persistence.md`](device-persistence.md) for what was added afterwards and what is still open.
 - ATProto spaces adapters, including any private-space store.
 - Calling the proof verifiers from the examples. The verifiers exist (`proof-verification.md`), but the examples use fake providers that have no signatures to check.
 - A UI framework, components, styling or a design system.
@@ -269,9 +278,9 @@ The reference has no UI, so this is advice for adopters, not something the examp
 
 ## Known gaps and risks
 
-- The explanation object does not carry the user's selected topic by name. The reference joins it from the selection record itself. If that proves clumsy, a richer explanation type would be a separate engine change and is not part of this phase.
+- The structured explanation names matched profile targets, not the user's selected topic. The reference still joins the topic label from the selection record and the catalog, and only for topics the user picked. The engine does not know the selection, so it cannot say which target came from a pick.
 - `pnpm pack` and `npm pack` could treat the `files` negation differently. Both were checked, and a test runs `pnpm pack --dry-run` where `pnpm` is available.
-- The IndexedDB and SQLite notes are untested guidance. An adopter who follows them still has to test their own store, particularly compare-and-set and delete.
+- The IndexedDB and SQLite notes in this file are untested guidance. The conformance suite in `device-persistence.md` is the way to test a store. An adopter who follows them still has to test their own store, particularly compare-and-set and delete.
 
 ## What was built, and what it showed about the public API
 
@@ -287,7 +296,7 @@ The code is in `examples/` (`fakes.ts`, `view-models.ts`, `onboarding-flow.ts`, 
 4. **Account eligibility treats `identityBindingVerified` as a caller-supplied boolean.** Together with the resolver lookup it makes an account eligible even when the candidate itself is only `source_asserted`. Only packs and labelers need `authority_verified` on the candidate. The evidence display therefore has to look at the candidate, not at the eligibility result, to avoid showing a badge that was never earned. The same applies to candidates the app vouched for (gap 3): their state says `authority_verified`, so the display needs the separate `appVouched` flag to tell them apart, and it refuses the badge when that flag is not stated.
 5. **The transition reads the destination before it checks consent**, so a refused move to a pod still makes one read request to it. Nothing is written, sent or deleted. Also, a revoked policy passed for a move back to the device is refused. The reference passes `null` for that direction.
 6. **A `remote` candidate source must declare `serverSideProcessing: true`.** That is correct for the privacy model, but the name reads as if the source processes the user's data. The engine does redact the query it sends to a remote source: no interests, no languages, and a hashed request ID. The privacy test asserts this.
-7. **The generic explanation is unchanged** (see the first item under "Known gaps and risks"). Reasons come from provenance and the user's picks, and the engine's `summary` is not shown.
+7. **The generic explanation is unchanged.** The engine's `summary` is still generic and the reference does not show it. Reasons now come from `structuredExplanation` and the user's picks.
 
 Two other results are worth knowing:
 
