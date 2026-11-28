@@ -139,6 +139,7 @@
     "RECOMMENDATION_MASTODON_FILTER_ACTIONS",
     "RECOMMENDATION_MASTODON_FILTER_CONTEXTS",
     "RECOMMENDATION_MASTODON_HASHTAG_SIGNAL_KINDS",
+    "RECOMMENDATION_MASTODON_PUBLIC_DIRECTORY_ORDERS",
     "RECOMMENDATION_MASTODON_TIMELINE_KINDS",
     "RECOMMENDATION_ONBOARDING_PROFILE_BOOTSTRAP_SCHEMA_VERSION",
     "RECOMMENDATION_ONBOARDING_PROFILE_SEED_SCHEMA_VERSION",
@@ -318,6 +319,7 @@
     "createRecommendationMastodonFiltersClient",
     "createRecommendationMastodonMutesClient",
     "createRecommendationMastodonProfileFeatureCapabilities",
+    "createRecommendationMastodonPublicDirectoryCandidateSourceAdapter",
     "createRecommendationMastodonRelationshipsClient",
     "createRecommendationMastodonTimelineSourceAdapter",
     "createRecommendationMastodonTrendingTagsClient",
@@ -1081,6 +1083,10 @@
     "RECOMMENDATION_MASTODON_HASHTAG_SIGNAL_KINDS": [
       "account_featured",
       "instance_trending"
+    ],
+    "RECOMMENDATION_MASTODON_PUBLIC_DIRECTORY_ORDERS": [
+      "active",
+      "new"
     ],
     "RECOMMENDATION_MASTODON_TIMELINE_KINDS": [
       "public",

@@ -57,6 +57,7 @@ export * from "./recommendation/protocol-source-provider-records.js";
 export * from "./recommendation/protocol-provider-source-adapters.js";
 export * from "./recommendation/mastodon-timeline-source-adapter.js";
 export * from "./recommendation/activitypub-public-outbox-source-adapter.js";
+export * from "./recommendation/mastodon-public-directory-candidate-source.js";
 export * from "./recommendation/activitypods-live-outbox.js";
 export * from "./recommendation/activitypods-resource-authorization.js";
 export * from "./recommendation/activitypods-profile-persistence-adapter.js";
