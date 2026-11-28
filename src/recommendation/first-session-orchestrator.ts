@@ -20,6 +20,10 @@ import {
 } from "./execution-orchestrator.js";
 import { createRecommendationEmbeddingSourceFingerprint } from "./embedding-lifecycle.js";
 import { hasUnsafeControlCharacter } from "./control-characters.js";
+import {
+  createRecommendationStructuredExplanation,
+  type RecommendationStructuredExplanation
+} from "./structured-explanation.js";
 
 export interface RecommendationFirstSessionEligibilityContext {
   candidate: RecommendationColdStartGeneratedCandidate;
@@ -37,6 +41,11 @@ export interface RecommendationFirstSessionRecommendation {
   rank: number;
   components: ServedCandidate["components"];
   explanation?: RecommendationExplanation;
+  /**
+   * Why this candidate was recommended, as typed data. The orchestrator sets it whenever it can build one.
+   * It is left out for a candidate whose data does not fit the bounds. Treat a missing value as "no detail".
+   */
+  structuredExplanation?: RecommendationStructuredExplanation;
 }
 
 export interface RecommendationFirstSessionRequest {
@@ -210,6 +219,7 @@ export function createRecommendationFirstSessionOrchestrator(
         request.signal
       );
       const eligibilityById = new Map(eligibility.results.map((result) => [result.candidate.candidateId, result]));
+      const generatedById = new Map(generated.candidates.map((item) => [item.candidate.candidateId, item]));
       const fingerprint = createRecommendationEmbeddingSourceFingerprint(profile);
       const scoringCandidates = generated.candidates.flatMap((candidate) => {
         const result = eligibilityById.get(candidate.candidate.candidateId);
@@ -235,6 +245,24 @@ export function createRecommendationFirstSessionOrchestrator(
         engine: { readProfile: async () => profile },
         buildScoringInput: async () => prepared.scoringInput,
         ...(options.resolveExplanations === undefined ? {} : { resolveExplanations: options.resolveExplanations }),
+        resolveStructuredExplanations: (scored) => {
+          const explained = new Map<string, RecommendationStructuredExplanation>();
+          for (const item of scored) {
+            const generated = generatedById.get(item.clusterId);
+            const eligible = eligibilityById.get(item.clusterId);
+            if (generated === undefined || eligible === undefined) continue;
+            try {
+              explained.set(item.clusterId, createRecommendationStructuredExplanation({
+                generated,
+                eligibility: eligible,
+                components: item.components
+              }));
+            } catch {
+              // The explanation is extra detail. One candidate that does not fit the bounds must not fail the session.
+            }
+          }
+          return explained;
+        },
         ...(options.rerank === undefined ? {} : { rerank: options.rerank }),
         ...(options.maxScoredCandidates === undefined ? {} : { maxScoredCandidates: options.maxScoredCandidates })
       });
@@ -255,7 +283,8 @@ export function createRecommendationFirstSessionOrchestrator(
           score: served.score,
           rank: served.rank,
           components: served.components,
-          ...(served.explanation === undefined ? {} : { explanation: served.explanation })
+          ...(served.explanation === undefined ? {} : { explanation: served.explanation }),
+          ...(served.structuredExplanation === undefined ? {} : { structuredExplanation: served.structuredExplanation })
         };
         return Object.freeze(item);
       });

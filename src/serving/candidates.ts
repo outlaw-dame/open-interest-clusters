@@ -1,10 +1,13 @@
 import type { RecommendationExplanation } from "../local-preferences/explanations.js";
+import type { RecommendationStructuredExplanation } from "../recommendation/structured-explanation.js";
 import type { HybridScoreResult } from "../scoring/hybrid.js";
 
 export interface CandidateServingRequest {
   requestId: string;
   candidates: readonly HybridScoreResult[];
   explanations?: ReadonlyMap<string, RecommendationExplanation>;
+  /** Keyed by cluster ID. An entry whose `candidateId` differs from its key is ignored. */
+  structuredExplanations?: ReadonlyMap<string, RecommendationStructuredExplanation>;
   limit?: number;
   minScore?: number;
   excludeClusterIds?: readonly string[];
@@ -16,6 +19,7 @@ export interface ServedCandidate {
   rank: number;
   components: HybridScoreResult["components"];
   explanation?: RecommendationExplanation;
+  structuredExplanation?: RecommendationStructuredExplanation;
 }
 
 export interface CandidateServingResponse {
@@ -74,6 +78,11 @@ export function serveCandidates(request: CandidateServingRequest): CandidateServ
     const explanation = request.explanations?.get(candidate.clusterId);
     if (explanation) {
       item.explanation = explanation;
+    }
+
+    const structured = request.structuredExplanations?.get(candidate.clusterId);
+    if (structured && structured.candidateId === candidate.clusterId) {
+      item.structuredExplanation = structured;
     }
 
     seen.add(candidate.clusterId);

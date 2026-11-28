@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RECOMMENDATION_GLOBAL_CATALOG_V1, createRecommendationCatalogIndex, createRecommendationOnboardingSelection, type RecommendationFirstSessionResult } from "../src/index.js";
+import { RECOMMENDATION_GLOBAL_CATALOG_V1, createRecommendationCatalogIndex, createRecommendationOnboardingSelection, createRecommendationStructuredExplanation, type RecommendationCandidate, type RecommendationColdStartMatchedProfileTarget, type RecommendationFirstSessionResult } from "../src/index.js";
 import { createFakeAccountCandidate } from "../examples/fakes.js";
 import { EVIDENCE_COPY, describeCandidateEvidence, describeEventEvidence, describePlan, describeSessionState, explainRecommendation, PLAN_BLOCKED_COPY, REASON_COPY, SESSION_STATE_COPY } from "../examples/view-models.js";
 import { T0, setup } from "./phase8-reference-fixtures.js";
@@ -10,6 +10,14 @@ const selection = createRecommendationOnboardingSelection({ catalog: RECOMMENDAT
 
 function result(overrides: Partial<RecommendationFirstSessionResult>): RecommendationFirstSessionResult {
   return { requestId: "r", subjectId: "s", profileUpdatedAt: T0, profileSignalCount: 3, discoveredCandidateCount: 2, eligibleCandidateCount: 2, eligibilityFailureCount: 0, sourceFailures: [], recommendations: [], ...overrides };
+}
+const ZERO = { deterministic: 0, entity: 0, graph: 0, embedding: 0, bandit: 0, contextual: 0, session: 0 };
+function structured(candidate: RecommendationCandidate, matchedProfileTargets: RecommendationColdStartMatchedProfileTarget[] = []) {
+  return createRecommendationStructuredExplanation({
+    generated: { candidate, match: { canonicalInterestIds: [], tags: [], entityIds: [], matchedProfileTargets, profileAffinityWeight: 0, languageCompatibility: "not_requested", matchedLanguages: [] } },
+    eligibility: { candidate, eligible: true },
+    components: ZERO
+  });
 }
 const oneRecommendation = [{ candidate: createFakeAccountCandidate("dana", T0, ["gaming"]), score: 0.5, rank: 1, components: [] as never }];
 
@@ -34,7 +42,7 @@ test("every empty and partial state in the design table maps to its own copy", (
 
 test("a reason is only as specific as the facts: no pick match and no curator gives the generic line", () => {
   const stranger = createFakeAccountCandidate("zed", T0, ["cooking"]);
-  const reason = explainRecommendation({ candidate: stranger }, selection, CATALOG);
+  const reason = explainRecommendation({ structuredExplanation: structured(stranger) }, selection, CATALOG);
   assert.equal(reason.copyKey, "generic");
   assert.equal(reason.text, REASON_COPY.generic);
   assert.deepEqual(reason.values, {});
@@ -43,7 +51,7 @@ test("a reason is only as specific as the facts: no pick match and no curator gi
 test("a curator is named when there is no matching pick", () => {
   const base = createFakeAccountCandidate("zed", T0, ["cooking"]);
   const candidate = { ...base, provenance: [{ kind: "curated_account_set" as const, sourceId: "curated-set:v1:x", sourceItemId: "1", curator: "curator-1", observedAt: T0, trustBoundary: "same_provider" as const }] };
-  const reason = explainRecommendation({ candidate }, selection, CATALOG);
+  const reason = explainRecommendation({ structuredExplanation: structured(candidate) }, selection, CATALOG);
   assert.equal(reason.copyKey, "curated_set");
   assert.equal(reason.text, "This account is in a collection by curator-1.");
 });
@@ -102,4 +110,29 @@ test("a plan view always asks for confirmation and shows why a plan is blocked",
   assert.equal(describePlan(plan, { state: "valid" }).blockedReason, undefined);
   assert.equal(describePlan(plan, { state: "stale" }).blockedReason, PLAN_BLOCKED_COPY.stale);
   assert.equal(describePlan(plan, { state: "invalid" }).blockedReason, PLAN_BLOCKED_COPY.invalid);
+});
+
+test("the reason names a picked topic from the engine's matched targets, not from the candidate's own metadata", () => {
+  const base = createFakeAccountCandidate("zed", T0, ["cooking"]);
+  const curatedSet = [{ kind: "curated_account_set" as const, sourceId: "curated-set:v1:x", sourceItemId: "1", curator: "curator-1", observedAt: T0, trustBoundary: "same_provider" as const }];
+  const hint = [{ kind: "third_party_directory_hint" as const, sourceId: "dir", observedAt: T0, trustBoundary: "third_party" as const }];
+  const target = [{ kind: "canonical_interest" as const, key: "gaming", weight: 0.9 }];
+
+  assert.equal(explainRecommendation({ structuredExplanation: structured(base, target) }, selection, CATALOG).copyKey, "picked_topic");
+  assert.equal(explainRecommendation({ structuredExplanation: structured({ ...base, provenance: curatedSet }, target) }, selection, CATALOG).copyKey, "picked_topic_and_set");
+  assert.equal(explainRecommendation({ structuredExplanation: structured({ ...base, provenance: hint }, target) }, selection, CATALOG).copyKey, "directory_hint_topic");
+  assert.equal(explainRecommendation({ structuredExplanation: structured({ ...base, provenance: hint }) }, selection, CATALOG).copyKey, "directory_hint");
+  // The candidate's own metadata no longer matters: a target the user did not pick is not named.
+  const other = [{ kind: "canonical_interest" as const, key: "cooking", weight: 0.9 }];
+  assert.equal(explainRecommendation({ structuredExplanation: structured(createFakeAccountCandidate("dana", T0, ["gaming"]), other) }, selection, CATALOG).copyKey, "generic");
+  // A topic matched through one of its tags is named too.
+  const tag = CATALOG.canonicalTagIdsByTopicId.get("gaming")?.[0];
+  assert.ok(tag !== undefined);
+  assert.equal(explainRecommendation({ structuredExplanation: structured(base, [{ kind: "hashtag", key: tag.toUpperCase(), weight: 0.5 }]) }, selection, CATALOG).copyKey, "picked_topic");
+});
+
+test("without a structured explanation the reason says less instead of guessing", () => {
+  const reason = explainRecommendation({}, selection, CATALOG);
+  assert.equal(reason.copyKey, "generic");
+  assert.equal(reason.text, REASON_COPY.generic);
 });

@@ -5,6 +5,10 @@ import { serveCandidates, type CandidateServingResponse } from "../serving/candi
 import type { RecommendationEngineOrchestrator } from "./engine-orchestrator.js";
 import type { RecommendationProfileSnapshot } from "./profile-store.js";
 import { hasUnsafeControlCharacter } from "./control-characters.js";
+import {
+  normalizeRecommendationStructuredExplanation,
+  type RecommendationStructuredExplanation
+} from "./structured-explanation.js";
 
 export interface RecommendationExecutionContext {
   subjectId: string;
@@ -34,6 +38,12 @@ export type RecommendationExplanationResolver = (
 ) => ReadonlyMap<string, RecommendationExplanation> |
   Promise<ReadonlyMap<string, RecommendationExplanation>>;
 
+export type RecommendationStructuredExplanationResolver = (
+  candidates: readonly HybridScoreResult[],
+  context: RecommendationExecutionContext
+) => ReadonlyMap<string, RecommendationStructuredExplanation> |
+  Promise<ReadonlyMap<string, RecommendationStructuredExplanation>>;
+
 export interface RecommendationExecutionRerankOptions {
   enabled?: boolean;
   weights?: Partial<MultiObjectiveWeights>;
@@ -44,6 +54,8 @@ export interface RecommendationExecutionOrchestratorOptions {
   engine: Pick<RecommendationEngineOrchestrator, "readProfile">;
   buildScoringInput: RecommendationScoringInputBuilder;
   resolveExplanations?: RecommendationExplanationResolver;
+  /** Optional. Each result is checked with `normalizeRecommendationStructuredExplanation` and bound to its candidate. */
+  resolveStructuredExplanations?: RecommendationStructuredExplanationResolver;
   rerank?: RecommendationExecutionRerankOptions;
   maxScoredCandidates?: number;
 }
@@ -222,6 +234,24 @@ function normalizeExplanations(
   return output;
 }
 
+function normalizeStructuredExplanations(
+  value: ReadonlyMap<string, RecommendationStructuredExplanation>,
+  expected: ReadonlySet<string>
+): ReadonlyMap<string, RecommendationStructuredExplanation> {
+  if (value === null || typeof value !== "object" || typeof value.entries !== "function") {
+    throw new TypeError("Invalid recommendation structured explanation result.");
+  }
+  const output = new Map<string, RecommendationStructuredExplanation>();
+  for (const [key, explanation] of value.entries()) {
+    const clusterId = boundedString(key, MAX_IDENTIFIER_LENGTH, "Invalid recommendation structured explanation cluster ID.");
+    if (!expected.has(clusterId)) {
+      throw new TypeError("Recommendation structured explanation is not bound to a scored candidate.");
+    }
+    output.set(clusterId, normalizeRecommendationStructuredExplanation(explanation, clusterId));
+  }
+  return output;
+}
+
 function freezeResponse(response: CandidateServingResponse): CandidateServingResponse {
   const candidates: CandidateServingResponse["candidates"] = response.candidates.map((candidate) =>
     Object.freeze({ ...candidate })
@@ -243,6 +273,7 @@ export function createRecommendationExecutionOrchestrator(
     !isPlainRecord(options) || !isPlainRecord(options.engine) ||
     typeof options.engine.readProfile !== "function" || typeof options.buildScoringInput !== "function" ||
     (options.resolveExplanations !== undefined && typeof options.resolveExplanations !== "function") ||
+    (options.resolveStructuredExplanations !== undefined && typeof options.resolveStructuredExplanations !== "function") ||
     (options.rerank !== undefined && !isPlainRecord(options.rerank))
   ) throw new TypeError("Invalid recommendation execution orchestrator options.");
   if (options.rerank?.resolveMetadata !== undefined && typeof options.rerank.resolveMetadata !== "function") {
@@ -303,11 +334,15 @@ export function createRecommendationExecutionOrchestrator(
       const explanations = options.resolveExplanations === undefined
         ? undefined
         : normalizeExplanations(await options.resolveExplanations(scored, context), expected);
+      const structuredExplanations = options.resolveStructuredExplanations === undefined
+        ? undefined
+        : normalizeStructuredExplanations(await options.resolveStructuredExplanations(scored, context), expected);
       const servingRequest: Parameters<typeof serveCandidates>[0] = {
         requestId: request.requestId,
         candidates: scored
       };
       if (explanations !== undefined) servingRequest.explanations = explanations;
+      if (structuredExplanations !== undefined) servingRequest.structuredExplanations = structuredExplanations;
       if (request.limit !== undefined) servingRequest.limit = request.limit;
       if (request.minScore !== undefined) servingRequest.minScore = request.minScore;
       if (request.excludeClusterIds !== undefined) servingRequest.excludeClusterIds = request.excludeClusterIds;
