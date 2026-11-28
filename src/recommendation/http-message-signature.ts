@@ -1,4 +1,4 @@
-import { constants, createHash, createPublicKey, timingSafeEqual, verify, type KeyObject } from "node:crypto";
+import { constants, createHash, createPublicKey, KeyObject, timingSafeEqual, verify } from "node:crypto";
 import { nonceAccepted } from "./proof-nonce.js";
 import { registerVerifiedProofResult } from "./proof-registry.js";
 import { normalizeStrictRfc3339Timestamp } from "./strict-rfc3339.js";
@@ -440,10 +440,9 @@ function toPublicKey(input: unknown): KeyObject {
       if (input.length > 16_384 || !/^\s*-----BEGIN PUBLIC KEY-----/u.test(input)) return refuse("invalid_key");
       return createPublicKey(input);
     }
-    if (input !== null && typeof input === "object" && "type" in input && typeof (input as KeyObject).type === "string" && "asymmetricKeyType" in input) {
-      const key = input as KeyObject;
-      if (key.type !== "public") return refuse("invalid_key");
-      return key;
+    if (input instanceof KeyObject) {
+      if (input.type !== "public") return refuse("invalid_key");
+      return input;
     }
     if (input !== null && typeof input === "object" && !Array.isArray(input)) {
       const jwk = input as Record<string, unknown>;

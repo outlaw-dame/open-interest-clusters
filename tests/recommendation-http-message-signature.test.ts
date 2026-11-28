@@ -236,6 +236,70 @@ test("a key that is not on the algorithm list is refused, and the signature's ow
   assert.equal((await verifyRecommendationHttpMessageSignature(messageWith(rightClaim), policy({}, resolve))).verified, true);
 });
 
+test("the algorithm the resolver declares has to match the key it returned", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const p256 = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const signed = signRfc9421({ key: ed.privateKey });
+  assert.equal((await verifyRecommendationHttpMessageSignature(messageWith(signed), policy({}, { k1: { key: ed.publicKey, algorithm: "ed25519" } }))).verified, true);
+  for (const wrong of ["ecdsa-p256-sha256", "rsa-pss-sha512", "rsa-v1_5-sha256"] as const) {
+    assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(signed), policy({}, { k1: { key: ed.publicKey, algorithm: wrong } }))), "algorithm_mismatch", `ed25519 key declared ${wrong}`);
+  }
+  for (const wrong of ["ed25519", "rsa-pss-sha512", "rsa-v1_5-sha256"] as const) {
+    assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(signed), policy({}, { k1: { key: p256.publicKey, algorithm: wrong } }))), "algorithm_mismatch", `P-256 key declared ${wrong}`);
+  }
+});
+
+test("a KeyObject is recognised by type, not by shape", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const signed = signRfc9421({ key: ed.privateKey });
+  const lookalike = { type: "public", asymmetricKeyType: "ed25519", asymmetricKeyDetails: {}, export: () => Buffer.alloc(0) };
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(signed), policy({}, { k1: { key: lookalike as never } }))), "invalid_key");
+  // Prototype tricks do not turn a plain object into a key either.
+  const faked = Object.assign(Object.create(null), { type: "public", asymmetricKeyType: "ed25519" });
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(signed), policy({}, { k1: { key: faked as never } }))), "invalid_key");
+  assert.equal((await verifyRecommendationHttpMessageSignature(messageWith(signed), policy({}, { k1: { key: ed.publicKey } }))).verified, true);
+});
+
+test("a digest header that names no algorithm we know proves nothing and is never reported as binding the body", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const body = enc.encode("hello");
+  const unknownDigests = ["md5=:AAAA:", "sha-1=:AAAA:", "unixsum=:AAAA:", "md5=:AAAA:, sha=:BBBB:"];
+  for (const value of unknownDigests) {
+    const signed = signRfc9421({ key: ed.privateKey, ids: ['"@method"', '"content-digest"'], values: { '"content-digest"': value } });
+    const message = { ...messageWith(signed, [["Content-Digest", value]]), body } as RecommendationHttpSignatureMessage;
+    const result = await verifyRecommendationHttpMessageSignature(message, policy({ requiredComponents: { rfc9421: ["content-digest"] } }, { k1: { key: ed.publicKey } }));
+    assert.equal(reasonOf(result), "digest_mismatch", value);
+  }
+  // An unknown member beside a matching known one is fine: the known one is what gets compared.
+  const good = `sha-256=:${createHash("sha256").update(body).digest("base64")}:`;
+  const mixed = `md5=:AAAA:, ${good}`;
+  const signed = signRfc9421({ key: ed.privateKey, ids: ['"@method"', '"content-digest"'], values: { '"content-digest"': mixed } });
+  const message = { ...messageWith(signed, [["Content-Digest", mixed]]), body } as RecommendationHttpSignatureMessage;
+  const result = await verifyRecommendationHttpMessageSignature(message, policy({ requiredComponents: { rfc9421: ["content-digest"] } }, { k1: { key: ed.publicKey } }));
+  assert.equal(result.verified && result.bodyBound, true);
+});
+
+test("a cavage Digest header that names no algorithm we know proves nothing either", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const body = '{"hello": "world"}';
+  const goodDigest = `SHA-256=${createHash("sha256").update(body).digest("base64")}`;
+  const resolve = () => ({ key: ed.publicKey });
+  const run = async (digest: string) => {
+    const base = `(request-target): post /foo?param=value&pet=dog\ndigest: ${digest}\ndate: Sun, 05 Jan 2014 21:31:40 GMT`;
+    const sig = sign(null, Buffer.from(base), ed.privateKey).toString("base64");
+    const header = `keyId="k",algorithm="hs2019",headers="(request-target) digest date",signature="${sig}"`;
+    const extra: [string, string][] = [];
+    const message = cavageMessage(header, extra, body);
+    (message as unknown as { headers: [string, string][] }).headers = message.headers.map((h) => (h[0] === "Digest" ? ["Digest", digest] : h)) as [string, string][];
+    return verifyRecommendationHttpMessageSignature(message, cavagePolicy({ resolveKey: resolve, requiredComponents: { cavage: ["digest"] } }));
+  };
+  for (const value of ["md5=abc", "MD5=AAAA", "sha=AAAA, unixsum=BBBB", "X=Y"]) assert.equal(reasonOf(await run(value)), "digest_mismatch", value);
+  const ok = await run(goodDigest);
+  assert.equal(ok.verified && ok.bodyBound, true);
+  const mixed = await run(`md5=abc, ${goodDigest}`);
+  assert.equal(mixed.verified && mixed.bodyBound, true);
+});
+
 test("RSA keys need a declared algorithm, and PSS and v1.5 signatures are not interchangeable", async () => {
   const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const pss = signRfc9421({ key: rsa.privateKey, pss: true });

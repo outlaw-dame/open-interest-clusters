@@ -580,6 +580,102 @@ test("synthetic repo: a tree that breaks MST rules is refused", () => {
   }
 });
 
+test("synthetic repo: a layer 0 node cannot have a child, even an empty one that would prove absence", () => {
+  const s = signer();
+  const tree = buildTree();
+  const enc = (k: string) => new TextEncoder().encode(`${COLLECTION}/${k}`);
+  const { low, high1 } = tree.keys;
+  const empty = blk({ l: null, e: [] });
+  // `low` is on layer 0. Its right subtree would be layer -1, which does not exist. If the walk went
+  // down anyway, the empty node would make it look like nothing sits after `low`.
+  const bogus = blk({ l: null, e: [{ k: enc(low), p: 0, t: empty.cid, v: (tree.records.get(low) as Blk).cid }] });
+  const c = commit(s, bogus.cid);
+  const result = verifyRecommendationAtprotoRepoRecordProof(syntheticInput(s, car(c.cid, [c, bogus, empty]), high1));
+  assert.equal(reasonOf(result), "malformed_tree");
+  // The same shape on a left pointer.
+  const leftBogus = blk({ l: empty.cid, e: [{ k: enc(high1), p: 0, t: null, v: (tree.records.get(high1) as Blk).cid }] });
+  const c2 = commit(s, leftBogus.cid);
+  assert.equal(reasonOf(verifyRecommendationAtprotoRepoRecordProof(syntheticInput(s, car(c2.cid, [c2, leftBogus, empty]), low))), "malformed_tree");
+});
+
+test("synthetic repo: the first entry of a node cannot claim a shared prefix", () => {
+  const s = signer();
+  const tree = buildTree();
+  const key = new TextEncoder().encode(`${COLLECTION}/${tree.keys.high1}`);
+  for (const prefix of [1, 3, key.length]) {
+    const node = blk({ l: null, e: [{ k: key.subarray(prefix), p: prefix, t: null, v: (tree.records.get(tree.keys.high1) as Blk).cid }] });
+    const c = commit(s, node.cid);
+    assert.equal(reasonOf(verifyRecommendationAtprotoRepoRecordProof(syntheticInput(s, car(c.cid, [c, node, ...tree.records.values()]), tree.keys.high1))), "malformed_tree", `prefix ${prefix}`);
+  }
+});
+
+test("synthetic repo: a record behind a raw-codec CID is refused, though its hash matches", () => {
+  const s = signer();
+  const tree = buildTree();
+  const enc = (k: string) => new TextEncoder().encode(`${COLLECTION}/${k}`);
+  const bytes = encodeDagCbor({ $type: COLLECTION, n: 1 });
+  const content: Blk = { cid: sha256Cid(bytes, CODEC_RAW), data: bytes };
+  const node = blk({ l: null, e: [{ k: enc(tree.keys.high1), p: 0, t: null, v: content.cid }] });
+  const c = commit(s, node.cid);
+  assert.equal(reasonOf(verifyRecommendationAtprotoRepoRecordProof(syntheticInput(s, car(c.cid, [c, node, content]), tree.keys.high1))), "malformed_record");
+  // The same bytes under a dag-cbor CID are a record.
+  const proper = blk({ $type: COLLECTION, n: 1 });
+  const node2 = blk({ l: null, e: [{ k: enc(tree.keys.high1), p: 0, t: null, v: proper.cid }] });
+  const c2 = commit(s, node2.cid);
+  assert.equal(verifyRecommendationAtprotoRepoRecordProof(syntheticInput(s, car(c2.cid, [c2, node2, proper]), tree.keys.high1)).verified, true);
+});
+
+test("synthetic repo: a record map with a $link or $bytes key cannot pass for a CID or a byte string", () => {
+  const s = signer();
+  const tree = buildTree();
+  const enc = (k: string) => new TextEncoder().encode(`${COLLECTION}/${k}`);
+  const target = sha256Cid(Uint8Array.of(9), CODEC_RAW);
+  const run = (record: DagCborValue) => {
+    const r = blk(record);
+    const node = blk({ l: null, e: [{ k: enc(tree.keys.high1), p: 0, t: null, v: r.cid }] });
+    const c = commit(s, node.cid);
+    return verifyRecommendationAtprotoRepoRecordProof(syntheticInput(s, car(c.cid, [c, node, r]), tree.keys.high1));
+  };
+  // A real CID link renders as $link, and so would the lookalike map. Only the real one is accepted.
+  const real = run({ ref: target });
+  assert.equal(real.verified, true);
+  if (real.verified) assert.equal(((real.record as { ref: { $link: string } }).ref).$link, target.toString());
+  assert.equal(reasonOf(run({ ref: { $link: target.toString() } })), "malformed_record");
+  assert.equal(reasonOf(run({ $link: target.toString() })), "malformed_record");
+  assert.equal(reasonOf(run({ ref: { $bytes: "AQID" } })), "malformed_record");
+  assert.equal(reasonOf(run({ list: [{ deep: { $link: "x", other: 1 } }] })), "malformed_record");
+  assert.equal(reasonOf(run({ ref: { $link: target } })), "malformed_record");
+  assert.equal(run({ $type: COLLECTION, link: "plain", bytes: "plain" }).verified, true);
+});
+
+test("maxCommitAgeMs refuses an old commit, and leaves repos alone when it is not set", () => {
+  const s = signer();
+  const tree = buildTree();
+  const commitAt = (iso: string) => commit(s, tree.root.cid, { rev: tid(Date.parse(iso)) });
+  const run = (iso: string, extra: Partial<RecommendationAtprotoRepoProofInput> = {}) => {
+    const c = commitAt(iso);
+    return verifyRecommendationAtprotoRepoRecordProof(syntheticInput(s, car(c.cid, [c, ...tree.blocks]), tree.keys.mid, extra));
+  };
+  const hour = 3_600_000;
+  // NOW is 2026-11-28T20:00:00Z.
+  assert.equal(run("2020-01-01T00:00:00Z").verified, true, "no limit by default");
+  assert.equal(reasonOf(run("2026-11-28T18:00:00Z", { maxCommitAgeMs: hour })), "stale_commit");
+  assert.equal(reasonOf(run("2020-01-01T00:00:00Z", { maxCommitAgeMs: 365 * 24 * hour })), "stale_commit");
+  assert.equal(run("2026-11-28T19:30:00Z", { maxCommitAgeMs: hour }).verified, true);
+  assert.equal(run("2026-11-28T19:00:00Z", { maxCommitAgeMs: hour }).verified, true, "exactly at the limit");
+  // A commit slightly ahead of the clock is inside the future allowance, not stale.
+  assert.equal(run("2026-11-28T20:02:00Z", { maxCommitAgeMs: hour }).verified, true);
+  // Staleness is judged after the signature, so a forged old commit still reads as a bad signature.
+  const forged = commit(signer(), tree.root.cid, { rev: tid(Date.parse("2020-01-01T00:00:00Z")) });
+  assert.equal(reasonOf(verifyRecommendationAtprotoRepoRecordProof(syntheticInput(s, car(forged.cid, [forged, ...tree.blocks]), tree.keys.mid, { maxCommitAgeMs: hour }))), "signature_mismatch");
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "5" as unknown as number, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(reasonOf(run("2026-11-28T19:30:00Z", { maxCommitAgeMs: bad })), "invalid_input", String(bad));
+  }
+  // An absence proof is just as stale as a presence proof.
+  const old = commitAt("2026-11-28T10:00:00Z");
+  assert.equal(reasonOf(verifyRecommendationAtprotoRepoRecordProof(syntheticInput(s, car(old.cid, [old, ...tree.blocks]), "k", { maxCommitAgeMs: hour }))), "stale_commit");
+});
+
 test("the verifier refuses bad parameters and garbage without throwing", () => {
   const s = signer();
   const tree = buildTree();

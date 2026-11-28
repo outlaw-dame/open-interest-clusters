@@ -1,5 +1,6 @@
 import { createHash, verify } from "node:crypto";
 import {
+  CODEC_DAG_CBOR,
   DagCborError,
   DEFAULT_CAR_LIMITS,
   HARD_CAR_LIMITS,
@@ -44,6 +45,7 @@ export const RECOMMENDATION_ATPROTO_REPO_PROOF_FAILURES = [
   "high_s_signature",
   "signature_mismatch",
   "future_commit",
+  "stale_commit",
   "incomplete_proof",
   "malformed_tree",
   "malformed_record"
@@ -61,6 +63,14 @@ export interface RecommendationAtprotoRepoProofInput {
   didDocument: unknown;
   /** Caller's clock, RFC 3339. */
   now: string;
+  /**
+   * Refuse a commit made longer ago than this many milliseconds before `now` (`stale_commit`). Off by
+   * default, because a repo that has not changed lately is still a valid repo: its latest commit can
+   * be years old. Set it when the answer has to reflect recent state, and note that it bounds the
+   * commit's own timestamp, so a proof built from an old commit is refused even when the record
+   * itself was never touched since.
+   */
+  maxCommitAgeMs?: number;
   /** Tighter limits than the defaults (1 MiB, 256 blocks, 256 KiB per block). They cannot be raised past 8 MiB, 4096 blocks and 1 MiB. */
   limits?: Partial<CarLimits>;
 }
@@ -184,8 +194,8 @@ function readNode(bytes: Uint8Array): MstNode {
     const prefix = e.p;
     const suffix = e.k;
     if (typeof prefix !== "number" || prefix < 0 || !(suffix instanceof Uint8Array) || !(e.v instanceof RepoCid) || !(e.t === null || e.t instanceof RepoCid)) refuse("malformed_tree");
-    // The first entry has nothing to share a prefix with, and later ones cannot share more than the key before.
-    if (prefix > previous.length || (entries.length === 0 && prefix !== 0)) refuse("malformed_tree");
+    // An entry cannot share more than the key before it, and the first one has no key before it, so its prefix is 0.
+    if (prefix > previous.length) refuse("malformed_tree");
     const key = new Uint8Array(prefix + (suffix as Uint8Array).length);
     key.set(previous.subarray(0, prefix as number));
     key.set(suffix as Uint8Array, prefix as number);
@@ -243,6 +253,9 @@ function toJson(value: DagCborValue): unknown {
   if (value instanceof Uint8Array) return Object.freeze({ $bytes: Buffer.from(value).toString("base64").replace(/=+$/u, "") });
   if (Array.isArray(value)) return Object.freeze(value.map(toJson));
   if (value !== null && typeof value === "object") {
+    // A map with one of these keys would print the same as a CID or a byte string, so it is refused
+    // rather than rendered. The ATProto data model does not allow them in records either.
+    if (Object.hasOwn(value, "$link") || Object.hasOwn(value, "$bytes")) return refuse("malformed_record");
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value)) {
       Object.defineProperty(out, key, { value: toJson((value as { [k: string]: DagCborValue })[key] as DagCborValue), enumerable: true, writable: false, configurable: false });
@@ -270,7 +283,7 @@ function validateCommit(raw: DagCborValue, did: string): { data: RepoCid; rev: s
   if (commit.version !== 3) refuse(typeof commit.version === "number" ? "unsupported_commit_version" : "malformed_commit");
   if (typeof commit.did !== "string") refuse("malformed_commit");
   if (commit.did !== did) refuse("commit_did_mismatch");
-  if (!(commit.data instanceof RepoCid) || commit.data.codec !== 0x71) refuse("malformed_commit");
+  if (!(commit.data instanceof RepoCid) || commit.data.codec !== CODEC_DAG_CBOR) refuse("malformed_commit");
   if (!(commit.prev === null || commit.prev instanceof RepoCid)) refuse("malformed_commit");
   if (typeof commit.rev !== "string" || !TID_PATTERN.test(commit.rev)) refuse("malformed_commit");
   if (!(commit.sig instanceof Uint8Array) || commit.sig.length !== 64) refuse("malformed_signature");
@@ -302,6 +315,7 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
     }
     const nowMs = Date.parse(nowIso);
     const limits = normalizeLimits(input.limits);
+    if (input.maxCommitAgeMs !== undefined && (!Number.isSafeInteger(input.maxCommitAgeMs) || input.maxCommitAgeMs < 1)) refuse("invalid_input");
 
     let car;
     try {
@@ -333,12 +347,15 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
     // Only after the signature: a commit dated in the future by more than a few minutes is not honest.
     const revMs = tidTimeMs(rev) as number;
     if (revMs > nowMs + MAX_FUTURE_COMMIT_MS) refuse("future_commit");
+    if (input.maxCommitAgeMs !== undefined && nowMs - revMs > input.maxCommitAgeMs) refuse("stale_commit");
 
     const target = `${input.collection}/${input.rkey}`;
     const found = walkTree(data, target, car.blocks);
 
     let record: unknown;
     if (found !== null) {
+      // Records are DAG-CBOR. A raw-codec CID in the tree is not a record, even if the hash matches.
+      if (found.codec !== CODEC_DAG_CBOR) refuse("malformed_record");
       const block = car.blocks.get(found.toString());
       if (block === undefined) refuse("incomplete_proof");
       const decoded = decodeBlock(block as Uint8Array, "malformed_record");
