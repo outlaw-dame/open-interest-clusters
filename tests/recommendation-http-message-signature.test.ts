@@ -408,6 +408,15 @@ test("expires is honoured and a signature with no created is refused unless the 
   assert.equal((await verifyRecommendationHttpMessageSignature(noCreated, policy({ requireCreated: false }, resolve))).verified, true);
 });
 
+test("RFC 9421 created and expires that overflow once turned into milliseconds are refused", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const keys = { k1: { key: ed.publicKey } };
+  const hugeCreated = signRfc9421({ key: ed.privateKey, created: 999_999_999_999_999 });
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(hugeCreated), policy({}, keys))), "malformed_signature");
+  const hugeExpires = signRfc9421({ key: ed.privateKey, extraParams: ";expires=999999999999999" });
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(hugeExpires), policy({}, keys))), "malformed_signature");
+});
+
 // --- Nonce and replay --------------------------------------------------------------------------
 
 test("nonce handling: required, consulted only after the signature verifies, and a repeat is refused", async () => {
@@ -668,15 +677,60 @@ test("cavage created and expires are only believed when the signature covers the
   const date = "Sun, 05 Jan 2014 21:31:40 GMT";
   const sig = sign(null, Buffer.from(baseText(date)), ed.privateKey).toString("base64");
   // created is in the header but outside the signed bytes. Setting it far into the future must not help.
-  const forgedCreated = `keyId="k",algorithm="hs2019",created=${Math.floor(Date.parse(CAVAGE_NOW) / 1000)},headers="date",signature="${sig}"`;
-  const stale = await verifyRecommendationHttpMessageSignature(cavageMessage(forgedCreated), cavagePolicy({ now: "2014-01-05T23:00:00.000Z", resolveKey: resolve }));
+  // The forged value matches the policy clock, so if it were believed the signature would pass as fresh.
+  const laterNow = "2014-01-05T23:00:00.000Z";
+  const forgedCreated = `keyId="k",algorithm="hs2019",created=${Math.floor(Date.parse(laterNow) / 1000)},headers="date",signature="${sig}"`;
+  const stale = await verifyRecommendationHttpMessageSignature(cavageMessage(forgedCreated), cavagePolicy({ now: laterNow, resolveKey: resolve }));
   assert.equal(reasonOf(stale), "expired");
+  // Same for expires: an uncovered one is not consulted, and a junk one is not even parsed.
+  const forgedExpires = `keyId="k",algorithm="hs2019",expires="abc",headers="date",signature="${sig}"`;
+  assert.equal((await verifyRecommendationHttpMessageSignature(cavageMessage(forgedExpires), cavagePolicy({ resolveKey: resolve }))).verified, true);
   // hs2019 hands the choice to the key. It verifies with Ed25519 and the Date header sets freshness.
   const ok = await verifyRecommendationHttpMessageSignature(cavageMessage(`keyId="k",algorithm="hs2019",headers="date",signature="${sig}"`), cavagePolicy({ resolveKey: resolve }));
   assert.equal(ok.verified && ok.algorithm, "ed25519");
   // Without created and without a covered Date there is nothing to check age against.
   const hostOnly = sign(null, Buffer.from("host: example.com"), ed.privateKey).toString("base64");
   assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(cavageMessage(`keyId="k",algorithm="hs2019",headers="host",signature="${hostOnly}"`), cavagePolicy({ resolveKey: resolve, requiredComponents: { cavage: ["host"] } }))), "missing_created");
+});
+
+test("cavage created and expires must be plain digits, so junk cannot skip the age checks", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const resolve = () => ({ key: ed.publicKey });
+  const nowSec = Math.floor(Date.parse(CAVAGE_NOW) / 1000);
+  const signedWith = (covered: "(created)" | "(expires)", value: string, quoted: boolean) => {
+    const base = `(request-target): post /foo?param=value&pet=dog\n${covered}: ${value}`;
+    const sig = sign(null, Buffer.from(base), ed.privateKey).toString("base64");
+    const shown = quoted ? `"${value}"` : value;
+    return cavageMessage(`keyId="k",algorithm="hs2019",${covered === "(created)" ? "created" : "expires"}=${shown},headers="(request-target) ${covered}",signature="${sig}"`);
+  };
+  const policyFor = (covered: string) => cavagePolicy({ resolveKey: resolve, requiredComponents: { cavage: ["(request-target)", covered] } });
+
+  for (const covered of ["(created)", "(expires)"] as const) {
+    for (const junk of ["abc", "-5", "+5", "1.5", "1e3", "0x10", " 12", "12 ", "", "9".repeat(16), "9".repeat(40)]) {
+      const result = await verifyRecommendationHttpMessageSignature(signedWith(covered, junk, true), policyFor(covered));
+      assert.equal(reasonOf(result), "malformed_signature", `${covered} ${JSON.stringify(junk)}`);
+    }
+  }
+  // 15 digits that still overflow once turned into milliseconds are refused too.
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(signedWith("(created)", "999999999999999", true), policyFor("(created)"))), "malformed_signature");
+
+  // A well-formed old value is still an ordinary expiry, a current one still verifies.
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(signedWith("(created)", "1000", true), policyFor("(created)"))), "expired");
+  const fresh = await verifyRecommendationHttpMessageSignature(signedWith("(created)", String(nowSec), true), policyFor("(created)"));
+  assert.equal(fresh.verified && fresh.created, nowSec);
+  const unquoted = await verifyRecommendationHttpMessageSignature(signedWith("(created)", String(nowSec), false), policyFor("(created)"));
+  assert.equal(unquoted.verified, true);
+  // An expires in the past is refused; one in the future is fine (created comes from the Date header here).
+  const withDate = async (value: string) => {
+    const base = `(request-target): post /foo?param=value&pet=dog\n(expires): ${value}\ndate: Sun, 05 Jan 2014 21:31:40 GMT`;
+    const sig = sign(null, Buffer.from(base), ed.privateKey).toString("base64");
+    return verifyRecommendationHttpMessageSignature(
+      cavageMessage(`keyId="k",algorithm="hs2019",expires="${value}",headers="(request-target) (expires) date",signature="${sig}"`),
+      cavagePolicy({ resolveKey: resolve, requiredComponents: { cavage: ["(request-target)", "(expires)", "date"] } })
+    );
+  };
+  assert.equal(reasonOf(await withDate("1000")), "expired");
+  assert.equal((await withDate(String(nowSec + 60))).verified, true);
 });
 
 test("cavage parameter parsing is strict", async () => {

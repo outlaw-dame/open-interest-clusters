@@ -541,9 +541,23 @@ function checkKeyId(value: unknown): string {
   return value as string;
 }
 
+/**
+ * A `created` or `expires` value in seconds. Only plain digits are accepted, and the value has to stay a
+ * safe integer once turned into milliseconds. Anything else (a sign, a fraction, an exponent, blanks,
+ * text) is refused, because `parseInt` turns junk into NaN and NaN makes every age comparison false.
+ */
+function epochSeconds(value: number | string): number {
+  if (typeof value === "string" && !/^[0-9]{1,15}$/u.test(value)) return refuse("malformed_signature");
+  const seconds = typeof value === "string" ? Number.parseInt(value, 10) : value;
+  if (!Number.isSafeInteger(seconds) || seconds < 0 || !Number.isSafeInteger(seconds * 1000)) return refuse("malformed_signature");
+  return seconds;
+}
+
 function checkFreshness(policy: NormalizedPolicy, createdSec: number | undefined, expiresSec: number | undefined, fallbackMs: number | undefined): void {
   const createdMs = createdSec === undefined ? fallbackMs : createdSec * 1000;
   if (createdMs === undefined) refuse("missing_created");
+  // Belt and braces: a value that is not a finite number must never fall through the comparisons below.
+  if (!Number.isFinite(createdMs) || (expiresSec !== undefined && !Number.isFinite(expiresSec))) refuse("malformed_signature");
   if ((createdMs as number) > policy.nowMs + policy.skewMs) refuse("future_created");
   if (policy.nowMs - (createdMs as number) > policy.maxAgeMs + policy.skewMs) refuse("expired");
   if (expiresSec !== undefined && expiresSec * 1000 <= policy.nowMs - policy.skewMs) refuse("expired");
@@ -560,8 +574,8 @@ function assertRequired(covered: readonly string[], required: readonly string[])
 function intParam(params: readonly SfParameter[], key: string): number | undefined {
   const p = params.find((x) => x.key === key);
   if (p === undefined) return undefined;
-  if (p.value.kind !== "integer" || p.value.value < 0) return refuse("malformed_signature");
-  return p.value.value;
+  if (p.value.kind !== "integer") return refuse("malformed_signature");
+  return epochSeconds(p.value.value);
 }
 
 function stringParam(params: readonly SfParameter[], key: string, max: number): string | undefined {
@@ -719,8 +733,8 @@ function buildCavage(message: NormalizedMessage): Candidate {
 
   // `created` and `expires` are only trustworthy when the signature covers them as pseudo-headers.
   // Otherwise they sit outside the signed bytes and anyone could edit them.
-  const created = params.created !== undefined && names.includes("(created)") ? Number.parseInt(params.created, 10) : undefined;
-  const expires = params.expires !== undefined && names.includes("(expires)") ? Number.parseInt(params.expires, 10) : undefined;
+  const created = params.created !== undefined && names.includes("(created)") ? epochSeconds(params.created) : undefined;
+  const expires = params.expires !== undefined && names.includes("(expires)") ? epochSeconds(params.expires) : undefined;
   const lines: string[] = [];
   let dateMs: number | undefined;
   let bodyBound = false;
