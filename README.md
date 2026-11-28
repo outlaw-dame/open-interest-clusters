@@ -152,7 +152,7 @@ See:
 
 Outside the primary Phase 7-8 dependency chain:
 
-- reference IndexedDB/SQLite or equivalent device-local persistence;
+- an IndexedDB device-local backend; a storage shape, conformance suite and file and `node:sqlite` example stores now exist, see [`docs/device-persistence.md`](docs/device-persistence.md);
 - broader generic Solid Pod reference composition beyond ActivityPods-specific support;
 - verified cross-protocol equivalence where independently provable;
 - privacy-safe health/freshness observability;
