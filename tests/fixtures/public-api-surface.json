@@ -52,6 +52,7 @@
     "MAX_RECOMMENDATION_STRUCTURED_EXPLANATION_SOURCES",
     "MAX_RECOMMENDATION_STRUCTURED_EXPLANATION_TARGETS",
     "PgVectorAnnProvider",
+    "PublicJsonFetchError",
     "RECOMMENDATION_ACCESS_BASES",
     "RECOMMENDATION_ACCOUNT_MAX_INACTIVITY_DAYS",
     "RECOMMENDATION_ACTIVITYPODS_OUTBOX_MUTATION_ACTIONS",
@@ -140,6 +141,7 @@
     "RECOMMENDATION_MASTODON_FILTER_ACTIONS",
     "RECOMMENDATION_MASTODON_FILTER_CONTEXTS",
     "RECOMMENDATION_MASTODON_HASHTAG_SIGNAL_KINDS",
+    "RECOMMENDATION_MASTODON_PUBLIC_DIRECTORY_ORDERS",
     "RECOMMENDATION_MASTODON_TIMELINE_KINDS",
     "RECOMMENDATION_ONBOARDING_PROFILE_BOOTSTRAP_SCHEMA_VERSION",
     "RECOMMENDATION_ONBOARDING_PROFILE_SEED_SCHEMA_VERSION",
@@ -278,6 +280,7 @@
     "createProfiledAnnOrchestrator",
     "createProtocolSourceAdapterReadResultFromAuthorizationEvidence",
     "createProtocolSourceReadAuthorizationFromEvidence",
+    "createPublicJsonFetcher",
     "createRankingContext",
     "createRecommendationActivityPodsProfilePersistenceAdapter",
     "createRecommendationActivityPodsProfilePersistenceAdapterWithManifest",
@@ -321,6 +324,7 @@
     "createRecommendationMastodonFiltersClient",
     "createRecommendationMastodonMutesClient",
     "createRecommendationMastodonProfileFeatureCapabilities",
+    "createRecommendationMastodonPublicDirectoryCandidateSourceAdapter",
     "createRecommendationMastodonRelationshipsClient",
     "createRecommendationMastodonTimelineSourceAdapter",
     "createRecommendationMastodonTrendingTagsClient",
@@ -435,6 +439,7 @@
     "normalizeHashtag",
     "normalizeLegacyFollowPackCsv",
     "normalizePgVectorConfig",
+    "normalizePublicHttpsOrigin",
     "normalizeRecommendationActivityPodsActorBinding",
     "normalizeRecommendationActivityPodsOutboxGrant",
     "normalizeRecommendationActivityPodsResourceGrantEvidence",
@@ -1085,6 +1090,10 @@
     "RECOMMENDATION_MASTODON_HASHTAG_SIGNAL_KINDS": [
       "account_featured",
       "instance_trending"
+    ],
+    "RECOMMENDATION_MASTODON_PUBLIC_DIRECTORY_ORDERS": [
+      "active",
+      "new"
     ],
     "RECOMMENDATION_MASTODON_TIMELINE_KINDS": [
       "public",

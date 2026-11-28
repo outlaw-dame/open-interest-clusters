@@ -186,11 +186,15 @@ Done in PR #142: the reference flow, the in-memory fakes, the view models and th
 
 Guidance only, with no code behind it: UX copy, accessibility advice, and the IndexedDB/SQLite store shape.
 
-Not done: real provider adapters, real device persistence backends, ATProto spaces adapters, ATProto repo/MST proof checking, ActivityPub HTTP signature verification.
+Not done: further real provider adapters beyond the one listed below, real device persistence backends, ATProto spaces adapters, ATProto repo/MST proof checking, ActivityPub HTTP signature verification.
 
 A typed `structuredExplanation` (reason codes, matched profile targets, source kinds, score parts, verification state) is now emitted by the first-session orchestrator and served through `serveCandidates`. It is additive, and the older `explanation` is unchanged. See [`phase8-reference-onboarding.md`](phase8-reference-onboarding.md).
 
 Merge state: Phase 8 landed in PR #142. The "Not done" list above still applies.
+
+### After Phase 8: first real provider source (unreleased)
+
+A read-only Mastodon public directory and trending tags candidate source now exists (`createRecommendationMastodonPublicDirectoryCandidateSourceAdapter`), built on a hardened public JSON fetcher. It returns unverified hints only, sends no user data, and has been tested with a fake transport but not against a live instance. Details, limits (including DNS rebinding) and the extension note for category-tag candidates are in [`mastodon-public-directory-source.md`](mastodon-public-directory-source.md). Other providers (Pixelfed, Loops, Bluesky, ActivityPods) and authenticated reads are still not done.
 
 ## Other important work not to confuse with the candidate/onboarding dependency chain
 
