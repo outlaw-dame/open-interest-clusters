@@ -166,6 +166,10 @@ export interface RecommendationHttpSignatureVerified {
   readonly coveredComponents: readonly string[];
   /** True only when a covered body digest matched the body that was supplied. */
   readonly bodyBound: boolean;
+  /** `sha256:` and 64 hex digits over the exact signature base that verified: the covered values and the signature parameters. */
+  readonly signatureBaseSha256: string;
+  /** `sha256:` and 64 hex digits over the body that was checked against a covered digest. Present exactly when `bodyBound` is true. */
+  readonly bodySha256?: string;
   /** The `now` this verification used, RFC 3339. */
   readonly verifiedAt: string;
 }
@@ -376,6 +380,10 @@ function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
 
 function sha(algorithm: "sha256" | "sha512", body: Uint8Array): Uint8Array {
   return new Uint8Array(createHash(algorithm).update(body).digest());
+}
+
+function sha256Label(data: Uint8Array): string {
+  return `sha256:${createHash("sha256").update(data).digest("hex")}`;
 }
 
 /** Checks a Content-Digest (RFC 9530) value against the body. Every known algorithm present must match. */
@@ -603,7 +611,8 @@ interface Candidate {
   label: string | undefined;
   /** Used for freshness when there is no `created`. */
   dateMs: number | undefined;
-  bodyBound: boolean;
+  /** Set only when a covered digest header was compared with the supplied body and matched. */
+  bodySha256: string | undefined;
 }
 
 function buildRfc9421(message: NormalizedMessage, policy: NormalizedPolicy): Candidate {
@@ -658,18 +667,18 @@ function buildRfc9421(message: NormalizedMessage, policy: NormalizedPolicy): Can
   const paramsText = `(${list.items.map(serializeSfItem).join(" ")})${serializeSfParameters(list.params)}`;
   lines.push(`"@signature-params": ${paramsText}`);
 
-  let bodyBound = false;
+  let bodySha256: string | undefined;
   if (covered.includes("content-digest")) {
     if (message.body !== undefined) {
       checkContentDigest(singleHeader(message, "content-digest"), message.body);
-      bodyBound = true;
+      bodySha256 = sha256Label(message.body);
     }
   }
   return {
     standard: "rfc9421", keyId, claimedAlgorithm, signature: sig.value.value,
     base: new Uint8Array(Buffer.from(lines.join("\n"), "utf8")),
     covered,
-    created, expires, nonce, label: member.key, dateMs: undefined, bodyBound
+    created, expires, nonce, label: member.key, dateMs: undefined, bodySha256
   };
 }
 
@@ -742,7 +751,7 @@ function buildCavage(message: NormalizedMessage): Candidate {
   const expires = params.expires !== undefined && names.includes("(expires)") ? epochSeconds(params.expires) : undefined;
   const lines: string[] = [];
   let dateMs: number | undefined;
-  let bodyBound = false;
+  let bodySha256: string | undefined;
   for (const name of names) {
     if (name === "(request-target)") {
       lines.push(`(request-target): ${message.method.toLowerCase()} ${message.query === undefined ? message.path : `${message.path}?${message.query}`}`);
@@ -763,7 +772,7 @@ function buildCavage(message: NormalizedMessage): Candidate {
       }
       if (name === "digest" && message.body !== undefined) {
         checkLegacyDigest(value, message.body);
-        bodyBound = true;
+        bodySha256 = sha256Label(message.body);
       }
     }
   }
@@ -771,7 +780,7 @@ function buildCavage(message: NormalizedMessage): Candidate {
     standard: "cavage", keyId, claimedAlgorithm: params.algorithm,
     signature: new Uint8Array(Buffer.from(params.signature, "base64")),
     base: new Uint8Array(Buffer.from(lines.join("\n"), "utf8")),
-    covered: names, created, expires, nonce: undefined, label: undefined, dateMs, bodyBound
+    covered: names, created, expires, nonce: undefined, label: undefined, dateMs, bodySha256
   };
 }
 
@@ -813,7 +822,7 @@ export async function verifyRecommendationHttpMessageSignature(
     } else {
       checkFreshness(p, candidate.created, candidate.expires, candidate.dateMs);
     }
-    if (policy.requireBodyDigest === true && !candidate.bodyBound) refuse("body_not_bound");
+    if (policy.requireBodyDigest === true && candidate.bodySha256 === undefined) refuse("body_not_bound");
     // A replay store only helps when there is a nonce to put in it. If the caller gave us one, a
     // signature without a nonce is refused, otherwise it would skip the store and replay freely.
     if ((policy.requireNonce === true || policy.acceptNonce !== undefined) && candidate.nonce === undefined) refuse("missing_nonce");
@@ -843,7 +852,8 @@ export async function verifyRecommendationHttpMessageSignature(
       if (!fresh) refuse("replayed");
     }
 
-    return registerVerifiedProofResult(Object.freeze({
+    const signatureBaseSha256 = sha256Label(candidate.base);
+    const result = Object.freeze({
       verified: true as const,
       proofType: "http_message_signature" as const,
       standard,
@@ -854,9 +864,17 @@ export async function verifyRecommendationHttpMessageSignature(
       ...(candidate.expires === undefined ? {} : { expires: candidate.expires }),
       ...(candidate.nonce === undefined ? {} : { nonce: candidate.nonce }),
       coveredComponents: Object.freeze([...candidate.covered]),
-      bodyBound: candidate.bodyBound,
+      bodyBound: candidate.bodySha256 !== undefined,
+      signatureBaseSha256,
+      ...(candidate.bodySha256 === undefined ? {} : { bodySha256: candidate.bodySha256 }),
       verifiedAt: p.nowIso
-    }));
+    });
+    // What an attestation can later vouch for is the body that matched the covered digest, read as JSON.
+    const checkedBody = candidate.bodySha256 === undefined ? undefined : m.body;
+    return registerVerifiedProofResult(result, () => {
+      if (checkedBody === undefined) throw new TypeError("No body was bound.");
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(checkedBody));
+    });
   } catch (error) {
     return refuseResult(error instanceof Refusal ? error.reason : "invalid_input");
   }

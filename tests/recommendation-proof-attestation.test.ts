@@ -115,7 +115,7 @@ test("the attestation expires when the signature does", async () => {
   assert.equal((evaluateRecommendationEvidenceAttestation(issued.attestation, requirement({ now: new Date((expires + 5) * 1000).toISOString() })) as { reason: string }).reason, "attestation_expired");
 });
 
-test("a signature that covers no body digest is not enough, and neither is a missing evidence value", async () => {
+test("a signature that covers no body digest is not enough", async () => {
   const headersOnly = await verifyRecommendationHttpMessageSignature(signedPost({ coverDigest: false }), httpPolicy({ requiredComponents: { rfc9421: ["@method"] }, requireBodyDigest: false }));
   assert.equal(headersOnly.verified, true);
   assert.deepEqual(createRecommendationProofAttestation(input(headersOnly)), { issued: false, reason: "body_not_bound" });
@@ -124,8 +124,54 @@ test("a signature that covers no body digest is not enough, and neither is a mis
   const unbound = await verifyRecommendationHttpMessageSignature(noBody, httpPolicy({ requireBodyDigest: false }));
   assert.equal(unbound.verified, true);
   assert.deepEqual(createRecommendationProofAttestation(input(unbound)), { issued: false, reason: "body_not_bound" });
+});
+
+test("evidence can be left out: the attestation then binds the verified body", async () => {
   const proof = await verifyRecommendationHttpMessageSignature(signedPost(), httpPolicy());
-  assert.deepEqual(createRecommendationProofAttestation(input(proof, { evidence: undefined })), { issued: false, reason: "evidence_required" });
+  const issued = createRecommendationProofAttestation(input(proof, { evidence: undefined }));
+  assert.equal(issued.issued && issued.attestation.contentDigest, recommendationEvidenceContentDigest(EVIDENCE));
+  // Key order and spacing in the signed body do not matter, since the digest is over the parsed value.
+  const reordered = createRecommendationProofAttestation(input(proof, { evidence: { kind: "member_consent_revoked", setSourceId: "set:example/1" } }));
+  assert.equal(reordered.issued, true);
+});
+
+test("evidence that is not what the signature covered is refused, whatever else is claimed", async () => {
+  const proof = await verifyRecommendationHttpMessageSignature(signedPost(), httpPolicy());
+  assert.equal(proof.verified, true);
+  const different: unknown[] = [
+    { totally: "different" },
+    { ...EVIDENCE, kind: "member_consent_granted" },
+    { ...EVIDENCE, extra: true },
+    { setSourceId: "set:example/1" },
+    [EVIDENCE],
+    "member_consent_revoked",
+    null
+  ];
+  for (const evidence of different) {
+    assert.deepEqual(createRecommendationProofAttestation(input(proof, { evidence })), { issued: false, reason: "evidence_mismatch" }, JSON.stringify(evidence));
+  }
+  // Content that cannot be digested at all is an input problem, not a mismatch.
+  assert.deepEqual(createRecommendationProofAttestation(input(proof, { evidence: { a: undefined } })), { issued: false, reason: "invalid_attestation_input" });
+  // The same verified result still issues for the evidence it covered.
+  assert.equal(createRecommendationProofAttestation(input(proof)).issued, true);
+});
+
+test("a body that is not JSON cannot back an attestation, though the signature verifies", async () => {
+  for (const text of ["not json", "\u0000\u0001", ""]) {
+    const raw = new TextEncoder().encode(text);
+    const digest = `sha-256=:${createHash("sha256").update(raw).digest("base64")}:`;
+    const params = `("@method" "content-digest");created=${CREATED};keyid="k1"`;
+    const base = `"@method": POST\n"content-digest": ${digest}\n"@signature-params": ${params}`;
+    const signature = sign(null, Buffer.from(base), keys.privateKey).toString("base64");
+    const message: RecommendationHttpSignatureMessage = {
+      kind: "request", method: "POST", url: "https://example.com/inbox",
+      headers: [["Content-Digest", digest], ["Signature-Input", `s=${params}`], ["Signature", `s=:${signature}:`]], body: raw
+    };
+    const proof = await verifyRecommendationHttpMessageSignature(message, httpPolicy());
+    assert.equal(proof.verified, true, text);
+    assert.deepEqual(createRecommendationProofAttestation(input(proof, { evidence: undefined })), { issued: false, reason: "invalid_attestation_input" });
+    assert.deepEqual(createRecommendationProofAttestation(input(proof, { evidence: "not json" })), { issued: false, reason: "invalid_attestation_input" });
+  }
 });
 
 test("a verified eddsa-jcs-2022 proof binds the verified document unless other evidence is named", async () => {
@@ -142,8 +188,14 @@ test("a verified eddsa-jcs-2022 proof binds the verified document unless other e
   assert.equal(issued.attestation.contentDigest, recommendationEvidenceContentDigest(W3C.unsecuredCredential));
   assert.equal(issued.attestation.verifiedAt, "2023-02-25T00:00:00.000Z");
   assert.equal(issued.attestation.proof, "signature");
-  const other = createRecommendationProofAttestation({ ...base, evidence: { sourceId: "urn:x" } });
-  assert.equal(other.issued && other.attestation.contentDigest, recommendationEvidenceContentDigest({ sourceId: "urn:x" }));
+  // The same document named as evidence is fine. Any other value is refused: this is the audit's
+  // reproduction, where a verified proof for one document minted an attestation for unrelated content.
+  const same = createRecommendationProofAttestation({ ...base, evidence: W3C.unsecuredCredential });
+  assert.equal(same.issued, true);
+  assert.deepEqual(createRecommendationProofAttestation({ ...base, evidence: { totally: "different" } }), { issued: false, reason: "evidence_mismatch" });
+  assert.deepEqual(createRecommendationProofAttestation({ ...base, evidence: { ...W3C.unsecuredCredential, name: "edited" } }), { issued: false, reason: "evidence_mismatch" });
+  // The proof member is not part of what was signed.
+  assert.deepEqual(createRecommendationProofAttestation({ ...base, evidence: W3C.securedCredential }), { issued: false, reason: "evidence_mismatch" });
 });
 
 test("a verified repo record binds the record, and an absence proof is refused", () => {
@@ -155,7 +207,11 @@ test("a verified repo record binds the record, and an absence proof is refused",
   const issued = createRecommendationProofAttestation(base);
   assert.equal(issued.issued, true);
   if (issued.issued) {
-    assert.equal(issued.attestation.contentDigest, recommendationEvidenceContentDigest({ did: REPO.did, collection: REPO.present.collection, rkey: REPO.present.rkey, recordCid: REPO.present.recordCid, record: present.record }));
+    assert.equal(issued.attestation.contentDigest, recommendationEvidenceContentDigest({ did: REPO.did, collection: REPO.present.collection, rkey: REPO.present.rkey, recordCid: REPO.present.recordCid, record: present.record, commitCid: present.commitCid }));
+    // Evidence that leaves the commit out, or names another record, is not what was verified.
+    assert.deepEqual(createRecommendationProofAttestation({ ...base, evidence: { did: REPO.did, collection: REPO.present.collection, rkey: REPO.present.rkey, recordCid: REPO.present.recordCid, record: present.record } }), { issued: false, reason: "evidence_mismatch" });
+    assert.deepEqual(createRecommendationProofAttestation({ ...base, evidence: { totally: "different" } }), { issued: false, reason: "evidence_mismatch" });
+    assert.deepEqual(createRecommendationProofAttestation({ ...base, evidence: { did: REPO.did, collection: REPO.present.collection, rkey: "other", commitCid: present.commitCid, recordCid: REPO.present.recordCid, record: present.record } }), { issued: false, reason: "evidence_mismatch" });
     assert.equal(issued.attestation.expiresAt, undefined);
   }
   const absent = verifyRecommendationAtprotoRepoRecordProof({ car: car(REPO.absent.carBase64), did: REPO.did, collection: REPO.absent.collection, rkey: REPO.absent.rkey, didDocument: REPO.didDocument, now: NOW });

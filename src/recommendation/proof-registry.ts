@@ -1,19 +1,49 @@
+import { recommendationEvidenceContentDigest } from "./evidence-attestation.js";
+
 // Internal. Verified proof results are registered here by the verifiers that produce them, so the
 // attestation issuer can tell a result a verifier returned from a lookalike object a caller built.
-// A literal, a parsed JSON copy or a structured clone is never in the set.
+// A literal, a parsed JSON copy or a structured clone is never in the map.
+//
+// Each entry also keeps a way to get at the content the verifier actually checked (the signed
+// document, the body whose digest the signature covered, or the record and commit). It never appears on
+// the result, so it cannot be copied onto a different object, and the attestation issuer refuses any
+// evidence that does not digest to the same value. The content is read lazily, because most verified
+// results are never attested.
 
 export type RecommendationVerifiedProofType =
   | "http_message_signature"
   | "object_integrity_proof"
   | "atproto_repo_record";
 
-const VERIFIED = new WeakSet<object>();
+interface Entry {
+  material: () => unknown;
+  // undefined: not worked out yet. null: the material cannot be digested (not JSON, too large), so no attestation.
+  digest: string | null | undefined;
+}
 
-export function registerVerifiedProofResult<T extends object>(result: T): T {
-  VERIFIED.add(result);
+const VERIFIED = new WeakMap<object, Entry>();
+
+/** `material` returns the content an attestation may vouch for. It may throw if there is none. */
+export function registerVerifiedProofResult<T extends object>(result: T, material: () => unknown): T {
+  VERIFIED.set(result, { material, digest: undefined });
   return result;
 }
 
 export function isRegisteredVerifiedProofResult(value: unknown): boolean {
   return value !== null && typeof value === "object" && VERIFIED.has(value);
+}
+
+/** The digest of what the verifier checked, or undefined for anything that is not a registered result. */
+export function verifiedProofMaterialDigest(value: unknown): string | undefined {
+  if (value === null || typeof value !== "object") return undefined;
+  const entry = VERIFIED.get(value);
+  if (entry === undefined) return undefined;
+  if (entry.digest === undefined) {
+    try {
+      entry.digest = recommendationEvidenceContentDigest(entry.material());
+    } catch {
+      entry.digest = null;
+    }
+  }
+  return entry.digest ?? undefined;
 }

@@ -346,6 +346,7 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
       record = toJson(decoded);
     }
 
+    const recordCid = found === null ? undefined : found.toString();
     return registerVerifiedProofResult(Object.freeze({
       verified: true as const,
       proofType: "atproto_repo_record" as const,
@@ -357,9 +358,9 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
       revTime: new Date(revMs).toISOString(),
       keyType: imported.curve.name,
       status: found === null ? ("absent" as const) : ("present" as const),
-      ...(found === null ? {} : { recordCid: found.toString(), record }),
+      ...(recordCid === undefined ? {} : { recordCid, record }),
       verifiedAt: nowIso
-    }));
+    }), () => ({ did: input.did, collection: input.collection, rkey: input.rkey, commitCid: car.root.toString(), recordCid, record }));
   } catch (error) {
     return refuseResult(error instanceof Refusal ? error.reason : "invalid_input");
   }

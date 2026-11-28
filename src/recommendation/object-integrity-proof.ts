@@ -378,6 +378,7 @@ export async function verifyRecommendationObjectIntegrityProof(
       if (!(await nonceAccepted(input.acceptNonce, { verificationMethod, nonce }))) refuse("replayed");
     }
 
+    const signedDocument = deepFreezeClone(unsecured);
     return registerVerifiedProofResult(Object.freeze({
       verified: true as const,
       proofType: "object_integrity_proof" as const,
@@ -390,9 +391,9 @@ export async function verifyRecommendationObjectIntegrityProof(
       ...(domain === undefined ? {} : { domain }),
       ...(challenge === undefined ? {} : { challenge }),
       ...(nonce === undefined ? {} : { nonce }),
-      document: deepFreezeClone(unsecured),
+      document: signedDocument,
       verifiedAt: nowIso
-    }));
+    }), () => signedDocument);
   } catch (error) {
     return refuseResult(error instanceof Refusal ? error.reason : "invalid_input");
   }
