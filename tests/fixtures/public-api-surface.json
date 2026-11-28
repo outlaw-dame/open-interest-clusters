@@ -50,7 +50,10 @@
     "MAX_RECOMMENDATION_EVIDENCE_VERIFIER_CONCURRENCY",
     "MAX_RECOMMENDATION_EVIDENCE_VERIFIER_TIMEOUT_MS",
     "MAX_RECOMMENDATION_EVIDENCE_VERIFIER_TOTAL_TIMEOUT_MS",
+    "MAX_RECOMMENDATION_STRUCTURED_EXPLANATION_SOURCES",
+    "MAX_RECOMMENDATION_STRUCTURED_EXPLANATION_TARGETS",
     "PgVectorAnnProvider",
+    "PublicJsonFetchError",
     "RECOMMENDATION_ACCESS_BASES",
     "RECOMMENDATION_ACCOUNT_MAX_INACTIVITY_DAYS",
     "RECOMMENDATION_ACTIVITYPODS_OUTBOX_MUTATION_ACTIONS",
@@ -139,6 +142,7 @@
     "RECOMMENDATION_MASTODON_FILTER_ACTIONS",
     "RECOMMENDATION_MASTODON_FILTER_CONTEXTS",
     "RECOMMENDATION_MASTODON_HASHTAG_SIGNAL_KINDS",
+    "RECOMMENDATION_MASTODON_PUBLIC_DIRECTORY_ORDERS",
     "RECOMMENDATION_MASTODON_TIMELINE_KINDS",
     "RECOMMENDATION_ONBOARDING_PROFILE_BOOTSTRAP_SCHEMA_VERSION",
     "RECOMMENDATION_ONBOARDING_PROFILE_SEED_SCHEMA_VERSION",
@@ -178,6 +182,9 @@
     "RECOMMENDATION_STATE_PLACEMENT_REASONS",
     "RECOMMENDATION_STORAGE_AUTHORITIES",
     "RECOMMENDATION_STORAGE_AUTHORITY_REASONS",
+    "RECOMMENDATION_STRUCTURED_EXPLANATION_REASON_CODES",
+    "RECOMMENDATION_STRUCTURED_EXPLANATION_SCHEMA_VERSION",
+    "RECOMMENDATION_STRUCTURED_EXPLANATION_SCORE_COMPONENTS",
     "RECOMMENDATION_SUBJECT_LOCK_DEFAULT_HOLD_MS",
     "RECOMMENDATION_SUBJECT_LOCK_DEFAULT_TIMEOUT_MS",
     "RECOMMENDATION_SUBJECT_LOCK_MAX_HOLD_MS",
@@ -279,6 +286,7 @@
     "createProfiledAnnOrchestrator",
     "createProtocolSourceAdapterReadResultFromAuthorizationEvidence",
     "createProtocolSourceReadAuthorizationFromEvidence",
+    "createPublicJsonFetcher",
     "createRankingContext",
     "createRecommendationActivityPodsProfilePersistenceAdapter",
     "createRecommendationActivityPodsProfilePersistenceAdapterWithManifest",
@@ -325,6 +333,7 @@
     "createRecommendationMastodonFiltersClient",
     "createRecommendationMastodonMutesClient",
     "createRecommendationMastodonProfileFeatureCapabilities",
+    "createRecommendationMastodonPublicDirectoryCandidateSourceAdapter",
     "createRecommendationMastodonRelationshipsClient",
     "createRecommendationMastodonTimelineSourceAdapter",
     "createRecommendationMastodonTrendingTagsClient",
@@ -337,6 +346,7 @@
     "createRecommendationProfileApplicationOrchestrator",
     "createRecommendationProfileStoreRecord",
     "createRecommendationProfileSubjectKey",
+    "createRecommendationStructuredExplanation",
     "createServerAnnStack",
     "decayBanditState",
     "decayLocalPreferenceProfile",
@@ -439,6 +449,7 @@
     "normalizeHashtag",
     "normalizeLegacyFollowPackCsv",
     "normalizePgVectorConfig",
+    "normalizePublicHttpsOrigin",
     "normalizeRecommendationActivityPodsActorBinding",
     "normalizeRecommendationActivityPodsOutboxGrant",
     "normalizeRecommendationActivityPodsResourceGrantEvidence",
@@ -473,6 +484,7 @@
     "normalizeRecommendationSourceAdapterReadResult",
     "normalizeRecommendationSourceItem",
     "normalizeRecommendationStateStorageAdapterManifest",
+    "normalizeRecommendationStructuredExplanation",
     "normalizeRecommendationUserLabelerSubscription",
     "normalizeScore",
     "normalizeString",
@@ -1089,6 +1101,10 @@
       "account_featured",
       "instance_trending"
     ],
+    "RECOMMENDATION_MASTODON_PUBLIC_DIRECTORY_ORDERS": [
+      "active",
+      "new"
+    ],
     "RECOMMENDATION_MASTODON_TIMELINE_KINDS": [
       "public",
       "home",
@@ -1316,6 +1332,24 @@
       "storage.deny.provider_owned",
       "storage.deny.shared_operator",
       "storage.deny.authority_boundary_mismatch"
+    ],
+    "RECOMMENDATION_STRUCTURED_EXPLANATION_REASON_CODES": [
+      "matched_canonical_interest",
+      "matched_hashtag",
+      "matched_keyword",
+      "matched_entity",
+      "language_compatible",
+      "from_curated_collection",
+      "directory_hint_only"
+    ],
+    "RECOMMENDATION_STRUCTURED_EXPLANATION_SCORE_COMPONENTS": [
+      "deterministic",
+      "entity",
+      "graph",
+      "embedding",
+      "bandit",
+      "contextual",
+      "session"
     ]
   }
 }

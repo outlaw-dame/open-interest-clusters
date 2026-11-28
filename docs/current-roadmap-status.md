@@ -186,9 +186,15 @@ Done in PR #142: the reference flow, the in-memory fakes, the view models and th
 
 Guidance only, with no code behind it: UX copy, accessibility advice, and the IndexedDB/SQLite store shape.
 
-Not done: real provider adapters, an IndexedDB backend (a file store and a `node:sqlite` store exist as examples, see below), ATProto spaces adapters, ATProto repo/MST proof checking, ActivityPub HTTP signature verification, and a richer structured explanation type (the explanation does not name the selected topic, so the reference joins it from the selection record).
+Not done: further real provider adapters beyond the one listed below, an IndexedDB device persistence backend (a file store and a `node:sqlite` store exist as examples, see below), ATProto spaces adapters, ATProto repo/MST proof checking, ActivityPub HTTP signature verification.
+
+A typed `structuredExplanation` (reason codes, matched profile targets, source kinds, score parts, verification state) is now emitted by the first-session orchestrator and served through `serveCandidates`. It is additive, and the older `explanation` is unchanged. See [`phase8-reference-onboarding.md`](phase8-reference-onboarding.md).
 
 Merge state: Phase 8 landed in PR #142. The "Not done" list above still applies.
+
+### After Phase 8: first real provider source (unreleased)
+
+A read-only Mastodon public directory and trending tags candidate source now exists (`createRecommendationMastodonPublicDirectoryCandidateSourceAdapter`), built on a hardened public JSON fetcher. It returns unverified hints only, sends no user data, and has been tested with a fake transport but not against a live instance. Details, limits (including DNS rebinding) and the extension note for category-tag candidates are in [`mastodon-public-directory-source.md`](mastodon-public-directory-source.md). Other providers (Pixelfed, Loops, Bluesky, ActivityPods) and authenticated reads are still not done.
 
 ### Post Phase 8: device persistence storage shape and conformance suite (unreleased)
 
