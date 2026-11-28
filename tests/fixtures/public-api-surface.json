@@ -49,6 +49,8 @@
     "MAX_RECOMMENDATION_EVIDENCE_VERIFIER_CONCURRENCY",
     "MAX_RECOMMENDATION_EVIDENCE_VERIFIER_TIMEOUT_MS",
     "MAX_RECOMMENDATION_EVIDENCE_VERIFIER_TOTAL_TIMEOUT_MS",
+    "MAX_RECOMMENDATION_STRUCTURED_EXPLANATION_SOURCES",
+    "MAX_RECOMMENDATION_STRUCTURED_EXPLANATION_TARGETS",
     "PgVectorAnnProvider",
     "PublicJsonFetchError",
     "RECOMMENDATION_ACCESS_BASES",
@@ -179,6 +181,9 @@
     "RECOMMENDATION_STATE_PLACEMENT_REASONS",
     "RECOMMENDATION_STORAGE_AUTHORITIES",
     "RECOMMENDATION_STORAGE_AUTHORITY_REASONS",
+    "RECOMMENDATION_STRUCTURED_EXPLANATION_REASON_CODES",
+    "RECOMMENDATION_STRUCTURED_EXPLANATION_SCHEMA_VERSION",
+    "RECOMMENDATION_STRUCTURED_EXPLANATION_SCORE_COMPONENTS",
     "RECOMMENDATION_SUBJECT_LOCK_DEFAULT_HOLD_MS",
     "RECOMMENDATION_SUBJECT_LOCK_DEFAULT_TIMEOUT_MS",
     "RECOMMENDATION_SUBJECT_LOCK_MAX_HOLD_MS",
@@ -332,6 +337,7 @@
     "createRecommendationProfileApplicationOrchestrator",
     "createRecommendationProfileStoreRecord",
     "createRecommendationProfileSubjectKey",
+    "createRecommendationStructuredExplanation",
     "createServerAnnStack",
     "decayBanditState",
     "decayLocalPreferenceProfile",
@@ -468,6 +474,7 @@
     "normalizeRecommendationSourceAdapterReadResult",
     "normalizeRecommendationSourceItem",
     "normalizeRecommendationStateStorageAdapterManifest",
+    "normalizeRecommendationStructuredExplanation",
     "normalizeRecommendationUserLabelerSubscription",
     "normalizeScore",
     "normalizeString",
@@ -1315,6 +1322,24 @@
       "storage.deny.provider_owned",
       "storage.deny.shared_operator",
       "storage.deny.authority_boundary_mismatch"
+    ],
+    "RECOMMENDATION_STRUCTURED_EXPLANATION_REASON_CODES": [
+      "matched_canonical_interest",
+      "matched_hashtag",
+      "matched_keyword",
+      "matched_entity",
+      "language_compatible",
+      "from_curated_collection",
+      "directory_hint_only"
+    ],
+    "RECOMMENDATION_STRUCTURED_EXPLANATION_SCORE_COMPONENTS": [
+      "deterministic",
+      "entity",
+      "graph",
+      "embedding",
+      "bandit",
+      "contextual",
+      "session"
     ]
   }
 }

@@ -186,7 +186,9 @@ Done in PR #142: the reference flow, the in-memory fakes, the view models and th
 
 Guidance only, with no code behind it: UX copy, accessibility advice, and the IndexedDB/SQLite store shape.
 
-Not done: further real provider adapters beyond the one listed below, real device persistence backends, ATProto spaces adapters, ATProto repo/MST proof checking, ActivityPub HTTP signature verification, and a richer structured explanation type (the explanation does not name the selected topic, so the reference joins it from the selection record).
+Not done: further real provider adapters beyond the one listed below, real device persistence backends, ATProto spaces adapters, ATProto repo/MST proof checking, ActivityPub HTTP signature verification.
+
+A typed `structuredExplanation` (reason codes, matched profile targets, source kinds, score parts, verification state) is now emitted by the first-session orchestrator and served through `serveCandidates`. It is additive, and the older `explanation` is unchanged. See [`phase8-reference-onboarding.md`](phase8-reference-onboarding.md).
 
 Merge state: Phase 8 landed in PR #142. The "Not done" list above still applies.
 
