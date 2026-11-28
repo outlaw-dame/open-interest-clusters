@@ -1,5 +1,6 @@
 import { createHash, verify } from "node:crypto";
 import { decodeBase58, importEd25519Multikey } from "./atproto-multikey.js";
+import { nonceAccepted } from "./proof-nonce.js";
 import { registerVerifiedProofResult } from "./proof-registry.js";
 import { normalizeStrictRfc3339Timestamp } from "./strict-rfc3339.js";
 
@@ -28,6 +29,10 @@ export const RECOMMENDATION_OBJECT_INTEGRITY_PROOF_FAILURES = [
   "future_created",
   "proof_too_old",
   "proof_expired",
+  "domain_mismatch",
+  "challenge_mismatch",
+  "missing_nonce",
+  "replayed",
   "signature_mismatch"
 ] as const;
 export type RecommendationObjectIntegrityProofFailure = typeof RECOMMENDATION_OBJECT_INTEGRITY_PROOF_FAILURES[number];
@@ -39,6 +44,11 @@ export interface RecommendationObjectProofKey {
   controller: string;
   /** The verification relationships that document lists the method under, for example `["assertionMethod"]`. */
   relationships: readonly string[];
+}
+
+export interface RecommendationObjectProofNonceInfo {
+  verificationMethod: string;
+  nonce: string;
 }
 
 export interface RecommendationObjectIntegrityProofInput {
@@ -60,6 +70,25 @@ export interface RecommendationObjectIntegrityProofInput {
   maxAgeMs?: number;
   /** Default 60 seconds, at most 5 minutes. */
   clockSkewMs?: number;
+  /**
+   * The `domain` this verification is for, for example the origin of the service that asked for the
+   * proof. A proof signed for one domain must not verify for another, so the check fails closed in
+   * both directions: a proof that carries a `domain` is refused when this is not given, a given
+   * value must equal the proof's exactly, and a proof with no `domain` is refused when one is expected.
+   * Refusals are `domain_mismatch`.
+   */
+  expectedDomain?: string;
+  /** The `challenge` this verification issued. Same rules as `expectedDomain`; refusals are `challenge_mismatch`. */
+  expectedChallenge?: string;
+  /** Refuse a proof with no `nonce` (`missing_nonce`). */
+  requireNonce?: boolean;
+  /**
+   * Called after the signature has verified, never before, so unsigned input cannot fill a store. Return
+   * false for a nonce already seen (`replayed`). A throw counts as a refusal. Supplying this implies
+   * `requireNonce`, as for HTTP message signatures. Without it a nonce is signed and reported on the
+   * result but nothing stops the same proof from being presented again.
+   */
+  acceptNonce?(info: RecommendationObjectProofNonceInfo): boolean | Promise<boolean>;
 }
 
 export interface RecommendationObjectIntegrityProofVerified {
@@ -71,6 +100,10 @@ export interface RecommendationObjectIntegrityProofVerified {
   readonly proofPurpose: string;
   readonly created?: string;
   readonly expires?: string;
+  /** The signed `domain`, `challenge` and `nonce`, when the proof had them. A `domain` or `challenge` here has already been matched against the caller's expectation. */
+  readonly domain?: string;
+  readonly challenge?: string;
+  readonly nonce?: string;
   /** The document that was signed: the input without `proof` and with the proof's `@context`, deep-frozen. */
   readonly document: unknown;
   /** The `now` this verification used, RFC 3339. */
@@ -191,6 +224,18 @@ function checkedText(value: unknown, max: number): string {
   return value;
 }
 
+// A caller's expected domain or challenge. Absent stays absent, anything else has to be usable text.
+function expectation(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_VM_CHARS || CONTROL.test(value)) return refuse("invalid_input");
+  return value;
+}
+
+// A proof's own `domain`, `challenge` or `nonce`: absent, or one bounded string. Arrays and other types are not compared, so they are refused.
+function signedText(value: unknown): string | undefined {
+  return value === undefined ? undefined : checkedText(value, MAX_VM_CHARS);
+}
+
 /**
  * Verifies the one `eddsa-jcs-2022` Data Integrity proof on a document. Resolves with a frozen result
  * and never rejects: every failure, including a throw from the resolver, is a fixed `reason`. A
@@ -218,6 +263,9 @@ export async function verifyRecommendationObjectIntegrityProof(
     const skewMs = input.clockSkewMs ?? DEFAULT_CLOCK_SKEW_MS;
     if (!Number.isSafeInteger(skewMs) || skewMs < 0 || skewMs > MAX_CLOCK_SKEW_MS) refuse("invalid_input");
     if (input.maxAgeMs !== undefined && (!Number.isSafeInteger(input.maxAgeMs) || input.maxAgeMs < 1)) refuse("invalid_input");
+    const expectedDomain = expectation(input.expectedDomain);
+    const expectedChallenge = expectation(input.expectedChallenge);
+    if (input.acceptNonce !== undefined && typeof input.acceptNonce !== "function") refuse("invalid_input");
 
     // Work from a private copy. Canonicalizing first rejects getters and non-JSON values, and parsing the
     // result gives data that the caller (or the resolver, while this awaits) cannot change underneath us.
@@ -251,6 +299,16 @@ export async function verifyRecommendationObjectIntegrityProof(
       return refuseResult("malformed_proof");
     }
     if (signature.length !== 64) refuse("malformed_proof");
+
+    // Domain and challenge scope a proof to one audience and one request. Both are signed, so a proof
+    // made for somewhere else is genuine and would verify here unless it is compared with what this
+    // caller expects. Anything that cannot be compared is refused instead of passed.
+    const domain = signedText(p.domain);
+    const challenge = signedText(p.challenge);
+    const nonce = signedText(p.nonce);
+    if (domain !== expectedDomain) refuse("domain_mismatch");
+    if (challenge !== expectedChallenge) refuse("challenge_mismatch");
+    if ((input.requireNonce === true || input.acceptNonce !== undefined) && nonce === undefined) refuse("missing_nonce");
 
     let createdMs: number | undefined;
     if (p.created !== undefined) createdMs = timestamp(p.created, "malformed_proof");
@@ -316,6 +374,10 @@ export async function verifyRecommendationObjectIntegrityProof(
     }
     if (!valid) refuse("signature_mismatch");
 
+    if (nonce !== undefined && input.acceptNonce !== undefined) {
+      if (!(await nonceAccepted(input.acceptNonce, { verificationMethod, nonce }))) refuse("replayed");
+    }
+
     return registerVerifiedProofResult(Object.freeze({
       verified: true as const,
       proofType: "object_integrity_proof" as const,
@@ -325,6 +387,9 @@ export async function verifyRecommendationObjectIntegrityProof(
       proofPurpose: purpose,
       ...(typeof p.created === "string" ? { created: p.created } : {}),
       ...(typeof p.expires === "string" ? { expires: p.expires } : {}),
+      ...(domain === undefined ? {} : { domain }),
+      ...(challenge === undefined ? {} : { challenge }),
+      ...(nonce === undefined ? {} : { nonce }),
       document: deepFreezeClone(unsecured),
       verifiedAt: nowIso
     }));

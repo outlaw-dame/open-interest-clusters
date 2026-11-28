@@ -1,4 +1,5 @@
 import { constants, createHash, createPublicKey, timingSafeEqual, verify, type KeyObject } from "node:crypto";
+import { nonceAccepted } from "./proof-nonce.js";
 import { registerVerifiedProofResult } from "./proof-registry.js";
 import { normalizeStrictRfc3339Timestamp } from "./strict-rfc3339.js";
 import {
@@ -834,16 +835,11 @@ export async function verifyRecommendationHttpMessageSignature(
     if (!verifyPrimitive(prepared, candidate.base, candidate.signature)) refuse("signature_mismatch");
 
     if (candidate.nonce !== undefined && policy.acceptNonce !== undefined) {
-      let fresh = false;
-      try {
-        fresh = (await policy.acceptNonce({
-          keyId: candidate.keyId,
-          nonce: candidate.nonce,
-          ...(candidate.created === undefined ? {} : { created: candidate.created })
-        })) === true;
-      } catch {
-        fresh = false;
-      }
+      const fresh = await nonceAccepted(policy.acceptNonce, {
+        keyId: candidate.keyId,
+        nonce: candidate.nonce,
+        ...(candidate.created === undefined ? {} : { created: candidate.created })
+      });
       if (!fresh) refuse("replayed");
     }
 

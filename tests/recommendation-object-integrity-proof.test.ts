@@ -97,7 +97,7 @@ test("the resolver is asked for exactly the verification method named in the pro
 // --- Tampering ----------------------------------------------------------------------------------
 
 test("any change to the document or the proof options breaks the signature", async () => {
-  const mutations: Array<[string, (d: Record<string, any>) => void]> = [
+  const mutations: Array<[string, (d: Record<string, any>) => void, Partial<RecommendationObjectIntegrityProofInput>?]> = [
     ["name", (d) => { d.name = "Alumni Credential!"; }],
     ["nested subject", (d) => { d.credentialSubject.alumniOf = "Evil School"; }],
     ["added field", (d) => { d.extra = true; }],
@@ -105,12 +105,15 @@ test("any change to the document or the proof options breaks the signature", asy
     ["array element", (d) => { d.type = ["VerifiableCredential"]; }],
     ["proof created", (d) => { d.proof.created = "2023-02-24T23:36:39Z"; }],
     ["proof verificationMethod key fragment", (d) => { d.proof.verificationMethod = `${W3C_DID}#other`; }],
-    ["proof domain", (d) => { d.proof.domain = "evil.example"; }]
+    // The caller expects the edited value, so the signature is what has to catch it.
+    ["proof domain", (d) => { d.proof.domain = "evil.example"; }, { expectedDomain: "evil.example" }],
+    ["proof challenge", (d) => { d.proof.challenge = "c2"; }, { expectedChallenge: "c2" }],
+    ["proof nonce", (d) => { d.proof.nonce = "n2"; }]
   ];
-  for (const [name, mutate] of mutations) {
+  for (const [name, mutate, overrides] of mutations) {
     const doc = clone(W3C.securedCredential) as Record<string, any>;
     mutate(doc);
-    const result = await verifyRecommendationObjectIntegrityProof(input(doc, { resolveVerificationMethod: () => w3cKey }));
+    const result = await verifyRecommendationObjectIntegrityProof(input(doc, { resolveVerificationMethod: () => w3cKey, ...overrides }));
     assert.equal(result.verified, false, name);
     assert.equal(reasonOf(result), "signature_mismatch", name);
   }
@@ -263,6 +266,92 @@ test("proof sets, chains and unknown proof fields are refused", async () => {
   for (const proof of [null, "x", 5, true]) {
     assert.equal(reasonOf(await verifyRecommendationObjectIntegrityProof({ ...base, document: { ...doc, proof } })), "malformed_proof");
   }
+});
+
+// --- Domain, challenge and nonce ---------------------------------------------------------------
+
+async function verifyActivity(s: ReturnType<typeof signedActivity>, extra: Partial<RecommendationObjectIntegrityProofInput> = {}) {
+  return verifyRecommendationObjectIntegrityProof({ document: s.document, now: "2023-02-25T00:00:00Z", expectedController: s.actor, resolveVerificationMethod: () => keyOf(s), ...extra });
+}
+
+test("a proof signed for another domain is refused: the caller has to say which domain it expects", async () => {
+  const s = signedActivity({ extraProof: { domain: "https://login.victim.example" } });
+  // The signature is genuine. Without an expectation the proof is still not accepted.
+  assert.equal(reasonOf(await verifyActivity(s)), "domain_mismatch");
+  assert.equal(reasonOf(await verifyActivity(s, { expectedDomain: "https://login.other.example" })), "domain_mismatch");
+  assert.equal(reasonOf(await verifyActivity(s, { expectedDomain: "https://LOGIN.victim.example" })), "domain_mismatch");
+  assert.equal(reasonOf(await verifyActivity(s, { expectedDomain: "https://login.victim.example/" })), "domain_mismatch");
+  const ok = await verifyActivity(s, { expectedDomain: "https://login.victim.example" });
+  assert.equal(ok.verified, true);
+  if (ok.verified) assert.equal(ok.domain, "https://login.victim.example");
+});
+
+test("a proof with no domain is refused when the caller expects one, and accepted when nothing is expected", async () => {
+  const s = signedActivity();
+  assert.equal(reasonOf(await verifyActivity(s, { expectedDomain: "https://login.victim.example" })), "domain_mismatch");
+  const plain = await verifyActivity(s);
+  assert.equal(plain.verified, true);
+  if (plain.verified) assert.equal(plain.domain, undefined);
+});
+
+test("challenge follows the same rules as domain", async () => {
+  const s = signedActivity({ extraProof: { challenge: "abc123" } });
+  assert.equal(reasonOf(await verifyActivity(s)), "challenge_mismatch");
+  assert.equal(reasonOf(await verifyActivity(s, { expectedChallenge: "abc124" })), "challenge_mismatch");
+  assert.equal((await verifyActivity(s, { expectedChallenge: "abc123" })).verified, true);
+  assert.equal(reasonOf(await verifyActivity(signedActivity(), { expectedChallenge: "abc123" })), "challenge_mismatch");
+  // Domain and challenge are independent: matching one does not excuse the other.
+  const both = signedActivity({ extraProof: { domain: "d.example", challenge: "c1" } });
+  assert.equal(reasonOf(await verifyActivity(both, { expectedDomain: "d.example" })), "challenge_mismatch");
+  assert.equal(reasonOf(await verifyActivity(both, { expectedChallenge: "c1" })), "domain_mismatch");
+  assert.equal((await verifyActivity(both, { expectedDomain: "d.example", expectedChallenge: "c1" })).verified, true);
+});
+
+test("domain, challenge and nonce that are not one plain string are refused, as are unusable expectations", async () => {
+  for (const key of ["domain", "challenge", "nonce"]) {
+    for (const value of [["a"], 5, "", "x".repeat(3000), "a\nb"]) {
+      const s = signedActivity({ extraProof: { [key]: value } });
+      assert.equal(reasonOf(await verifyActivity(s, { expectedDomain: "a", expectedChallenge: "a" })), "malformed_proof", `${key} ${JSON.stringify(value).slice(0, 12)}`);
+    }
+  }
+  const s = signedActivity();
+  for (const bad of ["", 5, null, ["a"], "x".repeat(3000), "a\nb"]) {
+    assert.equal(reasonOf(await verifyActivity(s, { expectedDomain: bad as never })), "invalid_input");
+    assert.equal(reasonOf(await verifyActivity(s, { expectedChallenge: bad as never })), "invalid_input");
+  }
+});
+
+test("nonce handling matches the HTTP verifier: required on request, checked after the signature, replays refused", async () => {
+  const withNonce = signedActivity({ extraProof: { nonce: "n-1" } });
+  const without = signedActivity();
+  // A nonce on its own is reported but not enforced, as for HTTP signatures.
+  const plain = await verifyActivity(withNonce);
+  assert.equal(plain.verified, true);
+  if (plain.verified) assert.equal(plain.nonce, "n-1");
+  assert.equal(reasonOf(await verifyActivity(without, { requireNonce: true })), "missing_nonce");
+
+  const seen = new Set<string>();
+  const acceptNonce = ({ verificationMethod, nonce }: { verificationMethod: string; nonce: string }) => {
+    const id = `${verificationMethod}/${nonce}`;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  };
+  assert.equal((await verifyActivity(withNonce, { acceptNonce })).verified, true);
+  assert.equal(reasonOf(await verifyActivity(withNonce, { acceptNonce })), "replayed");
+  // A store with no nonce to put in it is refused, without being asked.
+  let asked = 0;
+  assert.equal(reasonOf(await verifyActivity(without, { acceptNonce: () => { asked += 1; return true; } })), "missing_nonce");
+  assert.equal(asked, 0);
+  // A forged proof must not reach the store.
+  const forged = clone(withNonce.document) as Record<string, any>;
+  forged.object.content = "changed";
+  assert.equal(reasonOf(await verifyRecommendationObjectIntegrityProof({ document: forged, now: "2023-02-25T00:00:00Z", expectedController: withNonce.actor, resolveVerificationMethod: () => keyOf(withNonce), acceptNonce: () => { asked += 1; return true; } })), "signature_mismatch");
+  assert.equal(asked, 0);
+  // A store that throws or answers anything but true is a refusal.
+  assert.equal(reasonOf(await verifyActivity(withNonce, { acceptNonce: () => { throw new Error("db down"); } })), "replayed");
+  assert.equal(reasonOf(await verifyActivity(withNonce, { acceptNonce: () => "yes" as never })), "replayed");
+  assert.equal(reasonOf(await verifyActivity(withNonce, { acceptNonce: "yes" as never })), "invalid_input");
 });
 
 test("the proof's @context has to be a prefix of the document's, and it replaces it for hashing", async () => {
