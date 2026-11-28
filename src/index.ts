@@ -98,6 +98,7 @@ export * from "./recommendation/engine-orchestrator.js";
 export * from "./recommendation/derived-state-invalidation-orchestrator.js";
 export * from "./recommendation/execution-orchestrator.js";
 export * from "./recommendation/profile-store-persistence.js";
+export * from "./recommendation/device-record-store.js";
 export * from "./recommendation/embedding-lifecycle.js";
 export * from "./recommendation/canonical-source-adapter.js";
 export * from "./recommendation/catalog.js";
