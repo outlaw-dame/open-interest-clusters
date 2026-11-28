@@ -103,6 +103,7 @@ export {
 export type {
   RecommendationObjectIntegrityProofFailure,
   RecommendationObjectProofKey,
+  RecommendationObjectProofNonceInfo,
   RecommendationObjectIntegrityProofInput,
   RecommendationObjectIntegrityProofVerified,
   RecommendationObjectIntegrityProofResult
