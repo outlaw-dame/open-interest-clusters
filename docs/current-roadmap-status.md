@@ -186,11 +186,11 @@ Done in PR #142: the reference flow, the in-memory fakes, the view models and th
 
 Guidance only, with no code behind it: UX copy, accessibility advice, and the IndexedDB/SQLite store shape.
 
-Not done: further real provider adapters beyond the one listed below, an IndexedDB device persistence backend (a file store and a `node:sqlite` store exist as examples, see below), ATProto spaces adapters, ATProto repo/MST proof checking, ActivityPub HTTP signature verification.
+Not done: further real provider adapters beyond the one listed below, an IndexedDB device persistence backend (a file store and a `node:sqlite` store exist as examples, see below), and ATProto spaces adapters. Whole-repo and firehose ATProto verification is also not done; see the merge state note below.
 
 A typed `structuredExplanation` (reason codes, matched profile targets, source kinds, score parts, verification state) is now emitted by the first-session orchestrator and served through `serveCandidates`. It is additive, and the older `explanation` is unchanged. See [`phase8-reference-onboarding.md`](phase8-reference-onboarding.md).
 
-Merge state: Phase 8 landed in PR #142. The "Not done" list above still applies.
+Merge state: Phase 8 landed in PR #142. The "Not done" list above still applies. After Phase 8, [`proof-verification.md`](proof-verification.md) adds dependency-free checks for HTTP message signatures (RFC 9421 and cavage), `eddsa-jcs-2022` object proofs and one ATProto record from a signed repo, and `createRecommendationProofAttestation` for turning a verified proof into a signature-class attestation. Not done there: key fetching, whole-repo and firehose verification, RDF canonicalization based proofs, and wiring the checks into the shipped adapters. `minimumAttestation` stays off by default. That is a breaking change that needs a decision, and the page states the precondition.
 
 ### After Phase 8: first real provider source (unreleased)
 

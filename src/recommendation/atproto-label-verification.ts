@@ -1,5 +1,11 @@
-import { createPublicKey, verify } from "node:crypto";
+import { verify } from "node:crypto";
 import { isRecommendationAtprotoLabelTimestamp } from "./atproto-labels.js";
+import {
+  MultikeyError,
+  findDidDocumentMultikey,
+  importAtprotoMultikey,
+  type AtprotoKeyType
+} from "./atproto-multikey.js";
 
 // Optional check that a labeler really signed a com.atproto.label.defs#label. Nothing in the core
 // recommendation path calls this. It uses only node:crypto, so it adds no dependencies.
@@ -26,7 +32,7 @@ export const RECOMMENDATION_ATPROTO_LABEL_VERIFICATION_FAILURES = [
 export type RecommendationAtprotoLabelVerificationFailure =
   typeof RECOMMENDATION_ATPROTO_LABEL_VERIFICATION_FAILURES[number];
 
-export type RecommendationAtprotoLabelKeyType = "secp256k1" | "p256";
+export type RecommendationAtprotoLabelKeyType = AtprotoKeyType;
 
 export type RecommendationAtprotoLabelVerificationResult =
   | {
@@ -64,45 +70,11 @@ const LABEL_KEY_FRAGMENT = "#atproto_label";
 // A label may be dated slightly ahead of the caller's clock. Anything beyond this is refused.
 const LABEL_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const MAX_FIELD_BYTES = 8_192;
-const MAX_MULTIKEY_CHARS = 128;
 const MAX_SIGNATURE_BASE64_CHARS = 128;
-const MAX_VERIFICATION_METHODS = 64;
 const DID_PATTERN = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/u;
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/u;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
 const ALLOWED_LABEL_FIELDS = new Set(["ver", "src", "uri", "cid", "val", "neg", "cts", "exp", "sig"]);
-const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
-interface Curve {
-  name: RecommendationAtprotoLabelKeyType;
-  jwkCurve: "secp256k1" | "P-256";
-  prefix: readonly [number, number];
-  p: bigint;
-  a: bigint;
-  b: bigint;
-  n: bigint;
-}
-
-const CURVES: readonly Curve[] = [
-  {
-    name: "secp256k1",
-    jwkCurve: "secp256k1",
-    prefix: [0xe7, 0x01],
-    p: 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2fn,
-    a: 0n,
-    b: 7n,
-    n: 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n
-  },
-  {
-    name: "p256",
-    jwkCurve: "P-256",
-    prefix: [0x80, 0x24],
-    p: 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn,
-    a: 0xffffffff00000001000000000000000000000000fffffffffffffffffffffffcn,
-    b: 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn,
-    n: 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
-  }
-];
 
 class Rejection extends Error {
   constructor(readonly reason: RecommendationAtprotoLabelVerificationFailure) {
@@ -188,66 +160,6 @@ export function encodeRecommendationAtprotoLabelForSigning(label: Readonly<Recor
 }
 
 // ---------------------------------------------------------------------------------------------
-// Multikey decoding. Only compressed secp256k1 and P-256 points are accepted, as in atproto.
-
-function decodeBase58(input: string): Uint8Array {
-  let value = 0n;
-  for (const char of input) {
-    const digit = BASE58_ALPHABET.indexOf(char);
-    if (digit < 0) reject("malformed_key");
-    value = value * 58n + BigInt(digit);
-  }
-  const bytes: number[] = [];
-  for (; value > 0n; value >>= 8n) bytes.unshift(Number(value & 0xffn));
-  let zeros = 0;
-  while (zeros < input.length && input[zeros] === "1") zeros += 1;
-  return Uint8Array.from([...new Array<number>(zeros).fill(0), ...bytes]);
-}
-
-function modPow(base: bigint, exponent: bigint, modulus: bigint): bigint {
-  let result = 1n;
-  let b = base % modulus;
-  for (let e = exponent; e > 0n; e >>= 1n) {
-    if ((e & 1n) === 1n) result = (result * b) % modulus;
-    b = (b * b) % modulus;
-  }
-  return result;
-}
-
-function toBase64Url(value: bigint): string {
-  return Buffer.from(value.toString(16).padStart(64, "0"), "hex").toString("base64url");
-}
-
-function importMultikey(multibase: unknown): { key: ReturnType<typeof createPublicKey>; curve: Curve } {
-  if (typeof multibase !== "string" || multibase.length > MAX_MULTIKEY_CHARS || !multibase.startsWith("z")) {
-    reject("malformed_key");
-  }
-  const raw = decodeBase58((multibase as string).slice(1));
-  const curve = CURVES.find((c) => raw[0] === c.prefix[0] && raw[1] === c.prefix[1]);
-  if (curve === undefined) reject("unsupported_key_type");
-  const point = raw.subarray(2);
-  if (point.length !== 33 || (point[0] !== 0x02 && point[0] !== 0x03)) reject("malformed_key");
-
-  const c = curve as Curve;
-  const x = BigInt(`0x${Buffer.from(point.subarray(1)).toString("hex")}`);
-  if (x >= c.p) reject("malformed_key");
-  const ySquared = (x ** 3n + c.a * x + c.b) % c.p;
-  let y = modPow(ySquared, (c.p + 1n) / 4n, c.p);
-  if ((y * y) % c.p !== ySquared) reject("malformed_key");
-  if ((y & 1n) !== BigInt((point[0] as number) & 1)) y = c.p - y;
-
-  try {
-    const key = createPublicKey({
-      key: { kty: "EC", crv: c.jwkCurve, x: toBase64Url(x), y: toBase64Url(y) },
-      format: "jwk"
-    });
-    return { key, curve: c };
-  } catch {
-    return reject("malformed_key");
-  }
-}
-
-// ---------------------------------------------------------------------------------------------
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -291,20 +203,12 @@ function validateLabel(label: unknown): asserts label is RecommendationAtprotoSi
   if (l.ver !== 1) reject("unsupported_version");
 }
 
-function findLabelKey(didDocument: unknown, labelerDid: string): unknown {
-  if (!isRecord(didDocument) || didDocument.id !== labelerDid) reject("did_mismatch");
-  const doc = didDocument as Record<string, unknown>;
-  const methods = doc.verificationMethod;
-  if (!Array.isArray(methods) || methods.length > MAX_VERIFICATION_METHODS) reject("key_not_found");
-  const matches = (methods as unknown[]).filter(
-    (m) => isRecord(m) && (m.id === LABEL_KEY_FRAGMENT || m.id === `${labelerDid}${LABEL_KEY_FRAGMENT}`)
-  ) as Array<Record<string, unknown>>;
-  if (matches.length === 0) reject("key_not_found");
-  if (matches.length > 1) reject("ambiguous_key");
-  const method = matches[0] as Record<string, unknown>;
-  if (method.type !== "Multikey") reject("unsupported_key_type");
-  if (method.controller !== undefined && method.controller !== labelerDid) reject("malformed_key");
-  return method.publicKeyMultibase;
+function labelKey(didDocument: unknown, labelerDid: string): ReturnType<typeof importAtprotoMultikey> {
+  try {
+    return importAtprotoMultikey(findDidDocumentMultikey(didDocument, labelerDid, LABEL_KEY_FRAGMENT));
+  } catch (error) {
+    return reject(error instanceof MultikeyError ? error.reason : "malformed_key");
+  }
 }
 
 /**
@@ -326,7 +230,7 @@ export function verifyRecommendationAtprotoLabelSignature(
       ? Date.parse(input.now)
       : reject("invalid_clock");
     const signature = readSignature((label as unknown as Record<string, unknown>).sig);
-    const { key, curve } = importMultikey(findLabelKey(input.didDocument, label.src));
+    const { key, curve } = labelKey(input.didDocument, label.src);
 
     const s = BigInt(`0x${Buffer.from(signature.subarray(32)).toString("hex")}`);
     if (s > curve.n / 2n) reject("high_s_signature");

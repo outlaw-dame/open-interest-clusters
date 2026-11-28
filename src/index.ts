@@ -78,6 +78,46 @@ export * from "./recommendation/profile-pinned-interest-signals.js";
 export * from "./recommendation/atproto-labels.js";
 export * from "./recommendation/atproto-label-verification.js";
 export * from "./recommendation/atproto-label-attestation.js";
+export {
+  RECOMMENDATION_HTTP_SIGNATURE_STANDARDS,
+  RECOMMENDATION_HTTP_SIGNATURE_ALGORITHMS,
+  RECOMMENDATION_HTTP_SIGNATURE_FAILURES,
+  verifyRecommendationHttpMessageSignature
+} from "./recommendation/http-message-signature.js";
+export type {
+  RecommendationHttpSignatureStandard,
+  RecommendationHttpSignatureAlgorithm,
+  RecommendationHttpSignatureFailure,
+  RecommendationHttpSignatureMessage,
+  RecommendationHttpSignatureResolvedKey,
+  RecommendationHttpSignatureKeyRequest,
+  RecommendationHttpSignatureNonceInfo,
+  RecommendationHttpSignaturePolicy,
+  RecommendationHttpSignatureVerified,
+  RecommendationHttpSignatureResult
+} from "./recommendation/http-message-signature.js";
+export {
+  RECOMMENDATION_OBJECT_INTEGRITY_PROOF_FAILURES,
+  verifyRecommendationObjectIntegrityProof
+} from "./recommendation/object-integrity-proof.js";
+export type {
+  RecommendationObjectIntegrityProofFailure,
+  RecommendationObjectProofKey,
+  RecommendationObjectIntegrityProofInput,
+  RecommendationObjectIntegrityProofVerified,
+  RecommendationObjectIntegrityProofResult
+} from "./recommendation/object-integrity-proof.js";
+export {
+  RECOMMENDATION_ATPROTO_REPO_PROOF_FAILURES,
+  verifyRecommendationAtprotoRepoRecordProof
+} from "./recommendation/atproto-repo-proof.js";
+export type {
+  RecommendationAtprotoRepoProofFailure,
+  RecommendationAtprotoRepoProofInput,
+  RecommendationAtprotoRepoProofVerified,
+  RecommendationAtprotoRepoProofResult
+} from "./recommendation/atproto-repo-proof.js";
+export * from "./recommendation/proof-attestation.js";
 export * from "./recommendation/atproto-query-labels-client.js";
 export * from "./recommendation/atproto-subscribe-labels-client.js";
 export * from "./recommendation/atproto-viewer-safety.js";

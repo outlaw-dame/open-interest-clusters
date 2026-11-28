@@ -73,6 +73,7 @@
     "RECOMMENDATION_ATPROTO_NORMALIZED_COLLECTIONS",
     "RECOMMENDATION_ATPROTO_NORMALIZED_OPERATIONS",
     "RECOMMENDATION_ATPROTO_REPOSITORY_VISIBILITIES",
+    "RECOMMENDATION_ATPROTO_REPO_PROOF_FAILURES",
     "RECOMMENDATION_CANDIDATE_ACTIONS",
     "RECOMMENDATION_CANDIDATE_ACTION_PLAN_SCHEMA_VERSION",
     "RECOMMENDATION_CANDIDATE_AVAILABILITY_STATES",
@@ -122,6 +123,9 @@
     "RECOMMENDATION_GLOBAL_ENTITY_CATALOG_ID",
     "RECOMMENDATION_GLOBAL_ENTITY_CATALOG_V1",
     "RECOMMENDATION_HASHTAG_FOLLOW_PLAN_SCHEMA_VERSION",
+    "RECOMMENDATION_HTTP_SIGNATURE_ALGORITHMS",
+    "RECOMMENDATION_HTTP_SIGNATURE_FAILURES",
+    "RECOMMENDATION_HTTP_SIGNATURE_STANDARDS",
     "RECOMMENDATION_INTEREST_ACTIONS",
     "RECOMMENDATION_INTEREST_POLARITIES",
     "RECOMMENDATION_INTEREST_PRIVACY_BOUNDARIES",
@@ -144,6 +148,7 @@
     "RECOMMENDATION_MASTODON_HASHTAG_SIGNAL_KINDS",
     "RECOMMENDATION_MASTODON_PUBLIC_DIRECTORY_ORDERS",
     "RECOMMENDATION_MASTODON_TIMELINE_KINDS",
+    "RECOMMENDATION_OBJECT_INTEGRITY_PROOF_FAILURES",
     "RECOMMENDATION_ONBOARDING_PROFILE_BOOTSTRAP_SCHEMA_VERSION",
     "RECOMMENDATION_ONBOARDING_PROFILE_SEED_SCHEMA_VERSION",
     "RECOMMENDATION_ONBOARDING_SELECTION_SCHEMA_VERSION",
@@ -157,6 +162,7 @@
     "RECOMMENDATION_PROFILE_STORE_RECORD_SCHEMA_VERSION",
     "RECOMMENDATION_PROFILE_SUBJECT_KEY_PREFIX",
     "RECOMMENDATION_PROFILE_TRANSITION_TARGETS",
+    "RECOMMENDATION_PROOF_ATTESTATION_REFUSALS",
     "RECOMMENDATION_PROTOCOLS",
     "RECOMMENDATION_PROTOCOL_NORMALIZATION_REJECTION_REASONS",
     "RECOMMENDATION_PROTOCOL_SOURCE_AUTHORIZATION_EVIDENCE_KINDS",
@@ -346,6 +352,7 @@
     "createRecommendationProfileApplicationOrchestrator",
     "createRecommendationProfileStoreRecord",
     "createRecommendationProfileSubjectKey",
+    "createRecommendationProofAttestation",
     "createRecommendationStructuredExplanation",
     "createServerAnnStack",
     "decayBanditState",
@@ -555,7 +562,10 @@
     "validateAnnDeploymentConfig",
     "validateDataset",
     "verifyRecommendationAtprotoLabelSignature",
+    "verifyRecommendationAtprotoRepoRecordProof",
     "verifyRecommendationEvidence",
+    "verifyRecommendationHttpMessageSignature",
+    "verifyRecommendationObjectIntegrityProof",
     "watchRecommendationActivityPodsOutbox",
     "withRecommendationConsent",
     "writeRecommendationProfileStoreRecord",
@@ -712,6 +722,29 @@
     "RECOMMENDATION_ATPROTO_REPOSITORY_VISIBILITIES": [
       "public_repo",
       "unknown"
+    ],
+    "RECOMMENDATION_ATPROTO_REPO_PROOF_FAILURES": [
+      "invalid_input",
+      "car_too_large",
+      "too_many_blocks",
+      "malformed_car",
+      "block_hash_mismatch",
+      "commit_missing",
+      "malformed_commit",
+      "unsupported_commit_version",
+      "commit_did_mismatch",
+      "did_mismatch",
+      "key_not_found",
+      "ambiguous_key",
+      "malformed_key",
+      "unsupported_key_type",
+      "malformed_signature",
+      "high_s_signature",
+      "signature_mismatch",
+      "future_commit",
+      "incomplete_proof",
+      "malformed_tree",
+      "malformed_record"
     ],
     "RECOMMENDATION_CANDIDATE_ACTIONS": [
       "follow_account",
@@ -965,6 +998,41 @@
       "nollms",
       "robotxt"
     ],
+    "RECOMMENDATION_HTTP_SIGNATURE_ALGORITHMS": [
+      "ed25519",
+      "ecdsa-p256-sha256",
+      "rsa-pss-sha512",
+      "rsa-v1_5-sha256"
+    ],
+    "RECOMMENDATION_HTTP_SIGNATURE_FAILURES": [
+      "invalid_input",
+      "unsupported_standard",
+      "no_signature",
+      "ambiguous_signature",
+      "malformed_signature",
+      "duplicate_header",
+      "unsupported_component",
+      "component_unavailable",
+      "missing_required_component",
+      "unsupported_algorithm",
+      "algorithm_mismatch",
+      "key_resolution_failed",
+      "key_not_found",
+      "invalid_key",
+      "weak_key",
+      "missing_created",
+      "future_created",
+      "expired",
+      "digest_mismatch",
+      "body_not_bound",
+      "missing_nonce",
+      "replayed",
+      "signature_mismatch"
+    ],
+    "RECOMMENDATION_HTTP_SIGNATURE_STANDARDS": [
+      "rfc9421",
+      "cavage"
+    ],
     "RECOMMENDATION_INTEREST_ACTIONS": [
       "view",
       "dwell",
@@ -1110,6 +1178,26 @@
       "home",
       "list"
     ],
+    "RECOMMENDATION_OBJECT_INTEGRITY_PROOF_FAILURES": [
+      "invalid_input",
+      "malformed_document",
+      "no_proof",
+      "multiple_proofs",
+      "malformed_proof",
+      "unsupported_cryptosuite",
+      "unsupported_proof_field",
+      "wrong_proof_purpose",
+      "context_mismatch",
+      "key_resolution_failed",
+      "key_not_found",
+      "invalid_key",
+      "controller_mismatch",
+      "purpose_not_authorized",
+      "future_created",
+      "proof_too_old",
+      "proof_expired",
+      "signature_mismatch"
+    ],
     "RECOMMENDATION_ONBOARDING_WITHDRAWAL_REASONS": [
       "source_retracted",
       "consent_revoked"
@@ -1145,6 +1233,13 @@
     "RECOMMENDATION_PROFILE_TRANSITION_TARGETS": [
       "local_app",
       "user_pod"
+    ],
+    "RECOMMENDATION_PROOF_ATTESTATION_REFUSALS": [
+      "not_a_verified_proof",
+      "record_absent",
+      "body_not_bound",
+      "evidence_required",
+      "invalid_attestation_input"
     ],
     "RECOMMENDATION_PROTOCOLS": [
       "activitypub",
