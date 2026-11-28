@@ -742,6 +742,7 @@
       "high_s_signature",
       "signature_mismatch",
       "future_commit",
+      "stale_commit",
       "incomplete_proof",
       "malformed_tree",
       "malformed_record"
