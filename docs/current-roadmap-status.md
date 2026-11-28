@@ -186,9 +186,9 @@ Done in PR #142: the reference flow, the in-memory fakes, the view models and th
 
 Guidance only, with no code behind it: UX copy, accessibility advice, and the IndexedDB/SQLite store shape.
 
-Not done: real provider adapters, real device persistence backends, ATProto spaces adapters, ATProto repo/MST proof checking, ActivityPub HTTP signature verification, and a richer structured explanation type (the explanation does not name the selected topic, so the reference joins it from the selection record).
+Not done in Phase 8: real provider adapters, real device persistence backends, ATProto spaces adapters, and a richer structured explanation type (the explanation does not name the selected topic, so the reference joins it from the selection record).
 
-Merge state: Phase 8 landed in PR #142. The "Not done" list above still applies.
+Merge state: Phase 8 landed in PR #142. The "Not done in Phase 8" list above still applies. After Phase 8, [`proof-verification.md`](proof-verification.md) adds dependency-free checks for HTTP message signatures (RFC 9421 and cavage), `eddsa-jcs-2022` object proofs and one ATProto record from a signed repo, and `createRecommendationProofAttestation` for turning a verified proof into a signature-class attestation. Not done there: key fetching, whole-repo and firehose verification, RDF canonicalization based proofs, and wiring the checks into the shipped adapters. `minimumAttestation` stays off by default. That is a breaking change that needs a decision, and the page states the precondition.
 
 ## Other important work not to confuse with the candidate/onboarding dependency chain
 

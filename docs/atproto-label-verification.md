@@ -61,7 +61,6 @@ Run with `pnpm test`.
 
 ## Not covered
 
-- Repo, MST and CAR proof verification for ATProto records.
-- ActivityPub HTTP signatures and Linked Data or object proof verification.
+- Whole-repo, firehose and DID document verification. A single record proof from a `getRecord` CAR, ActivityPub HTTP signatures and `eddsa-jcs-2022` object proofs are covered separately in [`proof-verification.md`](proof-verification.md). Linked Data Signatures and RDF canonicalization based suites are not.
 - Mastodon Collection REST reads stay origin attestations only. They are not signed and cannot satisfy a `signature` requirement.
 - Fetching and caching DID documents.
