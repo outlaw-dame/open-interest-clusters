@@ -186,7 +186,7 @@ Done in PR #142: the reference flow, the in-memory fakes, the view models and th
 
 Guidance only, with no code behind it: UX copy, accessibility advice, and the IndexedDB/SQLite store shape.
 
-Not done: further real provider adapters beyond the one listed below, real device persistence backends, ATProto spaces adapters, ATProto repo/MST proof checking, ActivityPub HTTP signature verification.
+Not done: further real provider adapters beyond the one listed below, an IndexedDB device persistence backend (a file store and a `node:sqlite` store exist as examples, see below), ATProto spaces adapters, ATProto repo/MST proof checking, ActivityPub HTTP signature verification.
 
 A typed `structuredExplanation` (reason codes, matched profile targets, source kinds, score parts, verification state) is now emitted by the first-session orchestrator and served through `serveCandidates`. It is additive, and the older `explanation` is unchanged. See [`phase8-reference-onboarding.md`](phase8-reference-onboarding.md).
 
@@ -196,11 +196,15 @@ Merge state: Phase 8 landed in PR #142. The "Not done" list above still applies.
 
 A read-only Mastodon public directory and trending tags candidate source now exists (`createRecommendationMastodonPublicDirectoryCandidateSourceAdapter`), built on a hardened public JSON fetcher. It returns unverified hints only, sends no user data, and has been tested with a fake transport but not against a live instance. Details, limits (including DNS rebinding) and the extension note for category-tag candidates are in [`mastodon-public-directory-source.md`](mastodon-public-directory-source.md). Other providers (Pixelfed, Loops, Bluesky, ActivityPods) and authenticated reads are still not done.
 
+### Post Phase 8: device persistence storage shape and conformance suite (unreleased)
+
+Adds `RecommendationDeviceRecordStore` (a small string store with an atomic compare-and-set), wrappers that build the profile persistence adapter and the candidate event store on it, an export helper and an in-memory store, all exported and additive. A conformance suite and two example backends (files, and `node:sqlite` where Node has it) live in `examples/device-persistence/` and are not published. IndexedDB is planned but not built, and where backends ship (examples, an optional subpath or separate packages) is an open decision. Details and the decision list are in [`device-persistence.md`](device-persistence.md).
+
 ## Other important work not to confuse with the candidate/onboarding dependency chain
 
 These remain valuable after or alongside the primary roadmap when dependency-safe:
 
-- reference IndexedDB/SQLite device-local persistence;
+- an IndexedDB device-local backend and a decision on where device backends ship (a file store and a `node:sqlite` store exist as examples, see [`device-persistence.md`](device-persistence.md));
 - broader generic Solid Pod reference composition beyond ActivityPods-specific integration;
 - cross-protocol object/account equivalence only with independently verified bindings;
 - additional provider/client adapters that plug into the capability and candidate contracts;

@@ -22,7 +22,7 @@ The tests are `tests/phase8-reference-*.test.ts`. They run with `pnpm test`, whi
 
 ## What is guidance only
 
-IndexedDB and SQLite stores are not implemented. The in-memory adapter stands in for them, and the shape a real one should have is written up in `docs/phase8-reference-onboarding.md`. The pod example uses a second in-memory adapter, not a live ActivityPods server.
+The onboarding examples use in-memory stores. IndexedDB is not implemented. A conformance suite, a file store and a `node:sqlite` store are in `examples/device-persistence/`, and they are the one place in `examples/` that uses the disk. See `docs/device-persistence.md`. The in-memory adapter in `fakes.ts` stands in for a real store in the onboarding flow, and the shape a real one should have is written up in `docs/phase8-reference-onboarding.md`. The pod example uses a second in-memory adapter, not a live ActivityPods server.
 
 ## Where the public API was awkward
 

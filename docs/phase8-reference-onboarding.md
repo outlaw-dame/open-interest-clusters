@@ -55,7 +55,7 @@ This doc ships (the package includes `docs`). The examples do not. The doc shoul
 
 Both are **Code**. The existing tests already build such adapters, for example `MemoryAdapter` in `tests/recommendation-profile-persistence-transition.test.ts`. A device-owned manifest uses `authority: "device_owned"` and `processingBoundary: "local_only"`. A pod manifest uses `authority: "user_owned"` and `processingBoundary: "server_allowed"`. Any other pairing is refused.
 
-**IndexedDB and SQLite are guidance only.** The package has no runtime dependency for either, and Node has no IndexedDB. A real backend cannot be written, run or tested here without adding a dependency or a browser harness, and a fake would claim more than it proves. This doc describes the shape and the examples do not implement it:
+**IndexedDB and SQLite are guidance in this phase.** The package has no runtime dependency for either, and Node has no IndexedDB. A real backend cannot be written, run or tested here without adding a dependency or a browser harness, and a fake would claim more than it proves. This doc describes the shape and the Phase 8 examples do not implement it. A later change added a concrete storage shape, a conformance suite and file and `node:sqlite` example stores, described in [`device-persistence.md`](device-persistence.md). The notes below are still the right starting point for an IndexedDB or SQLite backend:
 
 - One object store or table keyed by the `subjectKey` string the engine hands to the adapter. Store the record as the engine gives it. Do not reshape it.
 - `readProfileRecord` returns `null` when nothing is stored. The engine validates whatever comes back, so a damaged row is rejected, not trusted.
@@ -268,7 +268,7 @@ The reference has no UI, so this is advice for adopters, not something the examp
 ## Out of scope
 
 - Real provider adapters or live calls to Mastodon, Pixelfed, Loops, Bluesky or ActivityPods servers from the examples.
-- Real device persistence backends (IndexedDB, SQLite, OPFS, file storage). Guidance only.
+- Real device persistence backends (IndexedDB, SQLite, OPFS, file storage). Not part of Phase 8. See [`device-persistence.md`](device-persistence.md) for what was added afterwards and what is still open.
 - ATProto spaces adapters, including any private-space store.
 - ATProto repo or MST proof checking.
 - HTTP signature verification for ActivityPub.
@@ -281,7 +281,7 @@ The reference has no UI, so this is advice for adopters, not something the examp
 
 - The structured explanation names matched profile targets, not the user's selected topic. The reference still joins the topic label from the selection record and the catalog, and only for topics the user picked. The engine does not know the selection, so it cannot say which target came from a pick.
 - `pnpm pack` and `npm pack` could treat the `files` negation differently. Both were checked, and a test runs `pnpm pack --dry-run` where `pnpm` is available.
-- The IndexedDB and SQLite notes are untested guidance. An adopter who follows them still has to test their own store, particularly compare-and-set and delete.
+- The IndexedDB and SQLite notes in this file are untested guidance. The conformance suite in `device-persistence.md` is the way to test a store. An adopter who follows them still has to test their own store, particularly compare-and-set and delete.
 
 ## What was built, and what it showed about the public API
 
