@@ -3,6 +3,7 @@ export * from "./validation/validator.js";
 export * from "./normalization/hashtags.js";
 export * from "./loaders/dataset-loader.js";
 export * from "./loaders/remote-loader.js";
+export * from "./fetch/public-json-fetcher.js";
 export * from "./signals/types.js";
 export * from "./signals/canonical.js";
 export * from "./signals/activitypub.js";
