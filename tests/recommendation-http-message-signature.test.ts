@@ -446,6 +446,17 @@ test("nonce handling: required, consulted only after the signature verifies, and
 
   // A store that throws counts as a refusal.
   assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(withNonce), policy({ acceptNonce: () => { throw new Error("db down"); } }, resolve))), "replayed");
+
+  // A replay store with no nonce to store is refused, without the store ever being asked.
+  let asked = 0;
+  const counting = { acceptNonce: () => { asked += 1; return true; } };
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(without), policy(counting, resolve))), "missing_nonce");
+  assert.equal(asked, 0);
+  // Not a function is a configuration error, not a silent skip.
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(withNonce), policy({ acceptNonce: "yes" as never }, resolve))), "invalid_input");
+  // Cavage has no nonce, so a policy with a store refuses it.
+  const cavageSig = `keyId="Test",algorithm="rsa-sha256",headers="(request-target) host date",signature="${V.cavage.basic}"`;
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(cavageMessage(cavageSig), cavagePolicy({ acceptNonce: () => true }))), "missing_nonce");
 });
 
 // --- Malformed input and bounds ----------------------------------------------------------------

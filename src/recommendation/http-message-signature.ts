@@ -135,7 +135,10 @@ export interface RecommendationHttpSignaturePolicy {
   requireNonce?: boolean;
   /**
    * Called after the signature has verified, never before, so unsigned input cannot fill a store. Return
-   * false for a nonce already seen. A throw counts as a refusal.
+   * false for a nonce already seen. A throw counts as a refusal. Supplying this implies `requireNonce`:
+   * a signature with no nonce is refused as `missing_nonce`, since it could never be checked for replay.
+   * Cavage signatures carry no nonce, so this refuses every one of them. Use a separate policy for
+   * peers that sign that way.
    */
   acceptNonce?(info: RecommendationHttpSignatureNonceInfo): boolean | Promise<boolean>;
   /**
@@ -529,6 +532,7 @@ function normalizePolicy(policy: RecommendationHttpSignaturePolicy): NormalizedP
   if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1 || maxAgeMs > MAX_MAX_AGE_MS) refuse("invalid_input");
   if (!Number.isSafeInteger(skewMs) || skewMs < 0 || skewMs > MAX_CLOCK_SKEW_MS) refuse("invalid_input");
   if (!Number.isSafeInteger(minRsaBits) || minRsaBits < FLOOR_MIN_RSA_BITS || minRsaBits > 16_384) refuse("invalid_input");
+  if (policy.acceptNonce !== undefined && typeof policy.acceptNonce !== "function") refuse("invalid_input");
   if (policy.label !== undefined && (typeof policy.label !== "string" || policy.label.length > 64)) refuse("invalid_input");
   return {
     nowMs: Date.parse(nowIso), nowIso, standards, required, algorithms: new Set(algorithms),
@@ -809,7 +813,9 @@ export async function verifyRecommendationHttpMessageSignature(
       checkFreshness(p, candidate.created, candidate.expires, candidate.dateMs);
     }
     if (policy.requireBodyDigest === true && !candidate.bodyBound) refuse("body_not_bound");
-    if (policy.requireNonce === true && candidate.nonce === undefined) refuse("missing_nonce");
+    // A replay store only helps when there is a nonce to put in it. If the caller gave us one, a
+    // signature without a nonce is refused, otherwise it would skip the store and replay freely.
+    if ((policy.requireNonce === true || policy.acceptNonce !== undefined) && candidate.nonce === undefined) refuse("missing_nonce");
 
     let resolved: RecommendationHttpSignatureResolvedKey | undefined;
     try {
