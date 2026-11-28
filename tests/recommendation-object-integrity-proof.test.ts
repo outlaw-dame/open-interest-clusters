@@ -391,3 +391,32 @@ test("canonicalizeJson follows RFC 8785 for keys, numbers and strings", () => {
   assert.equal(canonicalizeJson("\u0008\u000c\n\r\t\u0001\"\\/\u007f\u2028"), '"\\b\\f\\n\\r\\t\\u0001\\"\\\\/\u007f\u2028"');
   assert.throws(() => canonicalizeJson(undefined), TypeError);
 });
+
+test("the verifier works on a private copy: changes made while the key is being resolved do not leak into the result", async () => {
+  const s = signedActivity();
+  const live = JSON.parse(JSON.stringify(s.document)) as Record<string, any>;
+  const result = await verifyRecommendationObjectIntegrityProof({
+    document: live, now: "2023-02-25T00:00:00Z", expectedController: s.actor,
+    resolveVerificationMethod: () => {
+      live.object.content = "changed while resolving";
+      live.proof.created = "2024-01-01T00:00:00Z";
+      return keyOf(s);
+    }
+  });
+  assert.equal(result.verified, true);
+  if (!result.verified) return;
+  assert.equal((result.document as any).object.content, "Hello world");
+  assert.equal(result.created, "2023-02-24T23:36:38Z");
+});
+
+test("a getter on the proof or inside the document is refused", async () => {
+  const s = signedActivity();
+  const withGetterProof = { ...(s.document as Record<string, unknown>) };
+  Object.defineProperty(withGetterProof, "proof", { enumerable: true, get: () => (s.document as Record<string, unknown>).proof });
+  const inner = JSON.parse(JSON.stringify(s.document)) as Record<string, any>;
+  Object.defineProperty(inner.proof, "proofValue", { enumerable: true, get: () => "z2" });
+  for (const document of [withGetterProof, inner]) {
+    const result = await verifyRecommendationObjectIntegrityProof({ document, now: "2023-02-25T00:00:00Z", expectedController: s.actor, resolveVerificationMethod: () => keyOf(s) });
+    assert.equal(reasonOf(result), "malformed_document");
+  }
+});

@@ -219,9 +219,16 @@ export async function verifyRecommendationObjectIntegrityProof(
     if (!Number.isSafeInteger(skewMs) || skewMs < 0 || skewMs > MAX_CLOCK_SKEW_MS) refuse("invalid_input");
     if (input.maxAgeMs !== undefined && (!Number.isSafeInteger(input.maxAgeMs) || input.maxAgeMs < 1)) refuse("invalid_input");
 
-    const document = input.document;
-    if (!isPlainRecord(document)) refuse("malformed_document");
-    const secured = document as Record<string, unknown>;
+    // Work from a private copy. Canonicalizing first rejects getters and non-JSON values, and parsing the
+    // result gives data that the caller (or the resolver, while this awaits) cannot change underneath us.
+    let secured: Record<string, unknown>;
+    try {
+      const copy: unknown = JSON.parse(canonicalizeJson(input.document));
+      if (!isPlainRecord(copy)) return refuseResult("malformed_document");
+      secured = copy;
+    } catch {
+      return refuseResult("malformed_document");
+    }
     if (!("proof" in secured)) refuse("no_proof");
     const proof = secured.proof;
     // Proof sets and chains are a different verification algorithm. Refuse them instead of checking one member.

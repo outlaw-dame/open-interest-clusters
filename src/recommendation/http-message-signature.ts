@@ -712,7 +712,7 @@ function buildCavage(message: NormalizedMessage): Candidate {
   const params = parseCavageParams(header);
   const keyId = checkKeyId(params.keyId);
   if (params.signature === undefined || !BASE64.test(params.signature) || params.signature.length % 4 !== 0 || params.signature.length > 4_096) refuse("malformed_signature");
-  if (params.algorithm === undefined) refuse("unsupported_algorithm");
+  if (params.algorithm === undefined || params.algorithm.length > 64) refuse("unsupported_algorithm");
   const names = (params.headers ?? "date").split(" ");
   if (names.length === 0 || names.length > 32 || names.some((n) => n.length === 0 || n !== n.toLowerCase())) refuse("malformed_signature");
   if (new Set(names).size !== names.length) refuse("malformed_signature");
