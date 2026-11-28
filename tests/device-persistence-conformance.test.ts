@@ -3,9 +3,9 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInMemoryRecommendationDeviceRecordStore } from "../src/index.js";
-import { runRecommendationDeviceStoreConformance } from "../examples/device-persistence-conformance.js";
-import { createFileRecommendationDeviceRecordStore } from "../examples/file-device-record-store.js";
-import { createSqliteRecommendationDeviceRecordStore } from "../examples/sqlite-device-record-store.js";
+import { runRecommendationDeviceStoreConformance } from "../examples/device-persistence/device-persistence-conformance.js";
+import { createFileRecommendationDeviceRecordStore } from "../examples/device-persistence/file-device-record-store.js";
+import { createSqliteRecommendationDeviceRecordStore } from "../examples/device-persistence/sqlite-device-record-store.js";
 
 // The in-memory store restarts by sharing one backing map. Nothing else is carried between store objects.
 runRecommendationDeviceStoreConformance("in-memory device store", () => {

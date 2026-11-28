@@ -11,7 +11,7 @@ import {
   assertRecommendationDeviceRecordValue,
   type RecommendationDeviceRecordStore,
   type RecommendationStateStorageAdapterManifest
-} from "../src/index.js";
+} from "../../src/index.js";
 
 export const FILE_DEVICE_MANIFEST: RecommendationStateStorageAdapterManifest = Object.freeze({
   adapterId: "reference-file-device",

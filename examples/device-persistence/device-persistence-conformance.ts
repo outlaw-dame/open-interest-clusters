@@ -27,7 +27,7 @@ import {
   type RecommendationCandidateEventRecord,
   type RecommendationDeviceRecordStore,
   type RecommendationStateStorageAdapterManifest
-} from "../src/index.js";
+} from "../../src/index.js";
 
 export interface DeviceStoreHarness {
   /**

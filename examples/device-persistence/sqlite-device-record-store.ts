@@ -8,7 +8,7 @@ import {
   assertRecommendationDeviceRecordValue,
   type RecommendationDeviceRecordStore,
   type RecommendationStateStorageAdapterManifest
-} from "../src/index.js";
+} from "../../src/index.js";
 import { FILE_DEVICE_MANIFEST } from "./file-device-record-store.js";
 
 export const SQLITE_DEVICE_MANIFEST: RecommendationStateStorageAdapterManifest = Object.freeze({
