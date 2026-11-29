@@ -68,6 +68,13 @@ export interface PublicJsonFetchOptions {
   sleep?: (delayMs: number, signal?: AbortSignal) => Promise<void>;
   /** Clock used to read an HTTP-date Retry-After. Defaults to `Date.now`. */
   now?: () => number;
+  /**
+   * Opt-in extra media types accepted besides `application/json`, for example
+   * `["application/did+ld+json"]` for a DID document. Each entry must be a lower case `type/subtype`
+   * and is matched exactly against the response media type (parameters are checked as for
+   * `application/json`). There is no wildcard. Up to 4 entries. The default is none.
+   */
+  additionalContentTypes?: readonly string[];
 }
 
 export interface PublicJsonFetchRequest {
@@ -99,6 +106,8 @@ const INTERNAL_SUFFIXES = [
 ] as const;
 const RETRYABLE_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
 const JSON_CONTENT_TYPE = "application/json";
+const MEDIA_TYPE_PATTERN = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,62}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/u;
+const MAX_ADDITIONAL_CONTENT_TYPES = 4;
 
 function invalidUrl(): PublicJsonFetchError {
   return new PublicJsonFetchError("invalid_url", "URL is not an allowed public https address.");
@@ -249,11 +258,26 @@ function assertJsonShape(value: unknown, maxDepth: number, maxNodes: number): vo
   }
 }
 
-function hasJsonContentType(response: Response): boolean {
+function normalizeAdditionalContentTypes(value: unknown): ReadonlySet<string> {
+  if (value === undefined) return new Set();
+  if (!Array.isArray(value) || value.length > MAX_ADDITIONAL_CONTENT_TYPES) {
+    throw new TypeError("Invalid public JSON fetch content types.");
+  }
+  const accepted = new Set<string>();
+  for (const entry of value as unknown[]) {
+    if (typeof entry !== "string" || !MEDIA_TYPE_PATTERN.test(entry)) {
+      throw new TypeError("Invalid public JSON fetch content types.");
+    }
+    accepted.add(entry);
+  }
+  return accepted;
+}
+
+function hasJsonContentType(response: Response, accepted: ReadonlySet<string>): boolean {
   const header = response.headers.get("content-type");
   if (header === null) return false;
   const [mediaType, ...parameters] = header.split(";").map((part) => part.trim().toLowerCase());
-  if (mediaType !== JSON_CONTENT_TYPE) return false;
+  if (mediaType === undefined || (mediaType !== JSON_CONTENT_TYPE && !accepted.has(mediaType))) return false;
   return parameters.every((parameter) => !parameter.startsWith("charset=") || parameter === "charset=utf-8" || parameter === 'charset="utf-8"');
 }
 
@@ -268,6 +292,8 @@ export function createPublicJsonFetcher(options: PublicJsonFetchOptions = {}): P
   const maxRetryAfterMs = boundedInteger(options.maxRetryAfterMs, 15_000, 0, 60_000, "Retry-After limit");
   const maxJsonDepth = boundedInteger(options.maxJsonDepth, 12, 1, 64, "JSON depth limit");
   const maxJsonNodes = boundedInteger(options.maxJsonNodes, 20_000, 1, 200_000, "JSON size limit");
+  const extraContentTypes = normalizeAdditionalContentTypes(options.additionalContentTypes);
+  const accept = extraContentTypes.size === 0 ? JSON_CONTENT_TYPE : [JSON_CONTENT_TYPE, ...extraContentTypes].join(", ");
   const random = options.random ?? Math.random;
   const now = options.now ?? Date.now;
   const wait = options.sleep ?? (async (delayMs: number, signal?: AbortSignal) => {
@@ -284,7 +310,7 @@ export function createPublicJsonFetcher(options: PublicJsonFetchOptions = {}): P
       const response = await raceAbort(
         Promise.resolve(fetchImpl(url, {
           method: "GET",
-          headers: { Accept: JSON_CONTENT_TYPE },
+          headers: { Accept: accept },
           redirect: "manual",
           credentials: "omit",
           signal
@@ -307,7 +333,7 @@ export function createPublicJsonFetcher(options: PublicJsonFetchOptions = {}): P
           ...(retryAfterMs === undefined ? {} : { retryAfterMs })
         });
       }
-      if (!hasJsonContentType(response)) {
+      if (!hasJsonContentType(response, extraContentTypes)) {
         discardBody(response);
         throw new PublicJsonFetchError("wrong_content_type", "Response is not application/json.");
       }

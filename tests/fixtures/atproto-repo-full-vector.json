@@ -1,0 +1,67 @@
+{
+ "provenance": {
+  "source": "Fetched 2026-11-29 from the live atproto network: DID document from https://plc.directory/did:plc:xnrekaoj4gfrtqs37zajmhiz and the whole repo from com.atproto.sync.getRepo on that account's PDS (https://enoki.us-east.host.bsky.network). A small public account (handle at fetch time headed2enoki.bsky.social) with 7 records, chosen because the CAR is 2380 bytes.",
+  "crossCheck": "The CAR was also read with @atproto/repo verifyRepo (scratch install outside this repo, not a dependency). It listed the same 7 records, in the same order and with the same CIDs, as the `records` array below.",
+  "note": "The signing key can rotate later. These fixtures pin the DID document that matched on the fetch date, and the tests use a fixed clock."
+ },
+ "did": "did:plc:xnrekaoj4gfrtqs37zajmhiz",
+ "didDocument": {
+  "@context": [
+   "https://www.w3.org/ns/did/v1",
+   "https://w3id.org/security/multikey/v1",
+   "https://w3id.org/security/suites/secp256k1-2019/v1"
+  ],
+  "id": "did:plc:xnrekaoj4gfrtqs37zajmhiz",
+  "alsoKnownAs": [
+   "at://headed2enoki.bsky.social"
+  ],
+  "verificationMethod": [
+   {
+    "id": "did:plc:xnrekaoj4gfrtqs37zajmhiz#atproto",
+    "type": "Multikey",
+    "controller": "did:plc:xnrekaoj4gfrtqs37zajmhiz",
+    "publicKeyMultibase": "zQ3shsBwun7NqqVHYseFvAszh2HLznFHFfU14qFTo1frkLPui"
+   }
+  ],
+  "service": [
+   {
+    "id": "#atproto_pds",
+    "type": "AtprotoPersonalDataServer",
+    "serviceEndpoint": "https://enoki.us-east.host.bsky.network"
+   }
+  ]
+ },
+ "commitCid": "bafyreidhkjmigseibo5kvq77w52e3l4uu5qlowcmpfx2bidqoftmgv6s4m",
+ "rev": "3kdsdvchr2s23",
+ "carBase64": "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",
+ "records": [
+  {
+   "path": "app.bsky.actor.profile/self",
+   "cid": "bafyreih2rbuc26zvafetvkkxc5gtuozb2lexjhm7naelg2hpovslzkbgky"
+  },
+  {
+   "path": "app.bsky.feed.like/3kdsdflteuk27",
+   "cid": "bafyreidi37l3mkhldqamlrcxqfjaguuatereu3u4pxk4ilfsjooyg46k7y"
+  },
+  {
+   "path": "app.bsky.feed.like/3kdsdfltfts2r",
+   "cid": "bafyreigue45dk7pxov6yjrbvxtou52cmdw7r3rxomwssv3rpncfjvvnmje"
+  },
+  {
+   "path": "app.bsky.feed.like/3kdsdvch5js23",
+   "cid": "bafyreigfadixyg44ttowf64fi7zrkaasmeq2zozqg23u4drnlatchtpkru"
+  },
+  {
+   "path": "app.bsky.feed.post/3kdsd7plhal2l",
+   "cid": "bafyreiehfadgzad4qhcodgzffz7oymecegten2nz4uxxjriku7qddzloiy"
+  },
+  {
+   "path": "app.bsky.feed.post/3kdsdcz4mlc2l",
+   "cid": "bafyreifywnfllsf4rkdpxj2z2r4t2bequtqqwfst7xmg32yxnfn6ovecsq"
+  },
+  {
+   "path": "app.bsky.graph.follow/3kdsd7gbnxa2x",
+   "cid": "bafyreid43fvfuoggulcbz5cnk7d3yfrl7sd5huj5evefsh37x2ofjg5hye"
+  }
+ ]
+}

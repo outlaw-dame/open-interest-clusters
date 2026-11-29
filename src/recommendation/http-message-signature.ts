@@ -11,6 +11,7 @@ import {
   type SfItem,
   type SfParameter
 } from "./http-structured-fields.js";
+import { typedArrayByteLength } from "../utils/typed-array-length.js";
 
 // Verifies an HTTP message signature (RFC 9421, or the draft-cavage-12 form Mastodon and most of the
 // fediverse still send) against a key the caller supplies or resolves through an injected function.
@@ -256,7 +257,7 @@ function normalizeMessage(message: unknown): NormalizedMessage {
   }
   let body: Uint8Array | undefined;
   if (m.body !== undefined) {
-    if (!(m.body instanceof Uint8Array) || m.body.length > MAX_BODY_BYTES) refuse("invalid_input");
+    if (!(m.body instanceof Uint8Array) || typedArrayByteLength.call(m.body) > MAX_BODY_BYTES) refuse("invalid_input");
     // Copy now. The digest check and the attestation both work from these bytes, so the caller reusing
     // or overwriting its buffer later (a pooled read buffer, say) cannot change what was verified.
     body = new Uint8Array(m.body);

@@ -118,6 +118,60 @@ export type {
   RecommendationAtprotoRepoProofVerified,
   RecommendationAtprotoRepoProofResult
 } from "./recommendation/atproto-repo-proof.js";
+export {
+  DEFAULT_RECOMMENDATION_ATPROTO_REPO_LIMITS,
+  HARD_RECOMMENDATION_ATPROTO_REPO_LIMITS,
+  RECOMMENDATION_ATPROTO_REPO_VERIFICATION_FAILURES,
+  verifyRecommendationAtprotoRepo
+} from "./recommendation/atproto-repo-verification.js";
+export type {
+  RecommendationAtprotoRepoLimits,
+  RecommendationAtprotoRepoRecord,
+  RecommendationAtprotoRepoVerificationFailure,
+  RecommendationAtprotoRepoVerificationInput,
+  RecommendationAtprotoRepoVerificationResult,
+  RecommendationAtprotoRepoVerified
+} from "./recommendation/atproto-repo-verification.js";
+export {
+  DEFAULT_RECOMMENDATION_ATPROTO_FIREHOSE_LIMITS,
+  HARD_RECOMMENDATION_ATPROTO_FIREHOSE_LIMITS,
+  RECOMMENDATION_ATPROTO_FIREHOSE_FAILURES,
+  inspectRecommendationAtprotoFirehoseFrame,
+  verifyRecommendationAtprotoFirehoseFrame
+} from "./recommendation/atproto-firehose-verification.js";
+export type {
+  RecommendationAtprotoFirehoseCommitVerified,
+  RecommendationAtprotoFirehoseFailure,
+  RecommendationAtprotoFirehoseInput,
+  RecommendationAtprotoFirehoseInspection,
+  RecommendationAtprotoFirehoseLimits,
+  RecommendationAtprotoFirehoseOperation,
+  RecommendationAtprotoFirehoseRefused,
+  RecommendationAtprotoFirehoseRepoState,
+  RecommendationAtprotoFirehoseResult,
+  RecommendationAtprotoFirehoseShapeOnly,
+  RecommendationAtprotoFirehoseStreamError,
+  RecommendationAtprotoFirehoseStreamState,
+  RecommendationAtprotoFirehoseSyncVerified,
+  RecommendationAtprotoFirehoseUnsupported,
+  RecommendationAtprotoFirehoseUnverifiable
+} from "./recommendation/atproto-firehose-verification.js";
+export {
+  RECOMMENDATION_ATPROTO_DID_RESOLUTION_FAILURES,
+  createRecommendationAtprotoDidResolver,
+  verifyWithRecommendationAtprotoDidReresolve
+} from "./recommendation/atproto-did-resolution.js";
+export type {
+  RecommendationAtprotoDidFetcherFactory,
+  RecommendationAtprotoDidMethod,
+  RecommendationAtprotoDidResolutionFailure,
+  RecommendationAtprotoDidResolutionFailureResult,
+  RecommendationAtprotoDidResolutionResult,
+  RecommendationAtprotoDidResolved,
+  RecommendationAtprotoDidResolver,
+  RecommendationAtprotoDidResolverOptions,
+  RecommendationAtprotoReresolveOutcome
+} from "./recommendation/atproto-did-resolution.js";
 export * from "./recommendation/proof-attestation.js";
 export * from "./recommendation/atproto-query-labels-client.js";
 export * from "./recommendation/atproto-subscribe-labels-client.js";
