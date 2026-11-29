@@ -196,6 +196,12 @@ export interface RecommendationAtprotoFirehoseOperation {
   readonly cid: string | null;
   /** The record's CID before it, null for a create. */
   readonly prev: string | null;
+  /**
+   * True for an `update` whose `cid` equals its `prev`: the commit rewrote the record with the same
+   * bytes. The PDS `applyWrites` path emits these, so they are accepted, but the commit did not
+   * change the record, and such an operation cannot be attested.
+   */
+  readonly unchanged?: true;
   /** The new record in the ATProto JSON form, deep-frozen. Only for create and update. */
   readonly record?: unknown;
 }
@@ -637,7 +643,7 @@ export function verifyRecommendationAtprotoFirehoseFrame(input: RecommendationAt
     // Every record that was created or updated has to be in the slice, as a map. Deleted records
     // should not be, and one that is anyway is left alone.
     const operations = ops.map((op): RecommendationAtprotoFirehoseOperation => {
-      const base = { action: op.action, path: op.path, collection: op.collection, rkey: op.rkey, cid: op.cid === null ? null : op.cid.toString(), prev: op.prev === null ? null : op.prev.toString() };
+      const base = { action: op.action, path: op.path, collection: op.collection, rkey: op.rkey, cid: op.cid === null ? null : op.cid.toString(), prev: op.prev === null ? null : op.prev.toString(), ...(op.action === "update" && op.cid !== null && op.prev !== null && op.cid.toString() === op.prev.toString() ? { unchanged: true as const } : {}) };
       if (op.cid === null) return Object.freeze(base);
       const block = slice.blockOf(op.cid);
       if (block === undefined) return refuse("record_missing");
@@ -690,7 +696,8 @@ export function verifyRecommendationAtprotoFirehoseFrame(input: RecommendationAt
       verifiedAt: nowIso
     }), () => material, (path) => {
       const op = frozenOps.find((candidate) => candidate.path === path);
-      if (op === undefined || op.cid === null) return undefined;
+      // A same-bytes update is not a change, so it is not vouched for as an "update".
+      if (op === undefined || op.cid === null || op.unchanged === true) return undefined;
       return Object.freeze({ proofType: "atproto_firehose_commit" as const, did: eventDid, action: op.action, continuity, path: op.path, recordCid: op.cid, rev, commitCid, record: op.record });
     });
   } catch (error) {

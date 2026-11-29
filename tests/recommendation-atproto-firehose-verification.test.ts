@@ -380,6 +380,31 @@ test("operations that do not match the slice are refused", () => {
   assert.equal(reasonOf(bodyWith([{ action: "delete", path: path(5), cid: null, prev: (p.before.records.get(path(5)) as Blk).cid }])), "op_mismatch");
 });
 
+test("a same-bytes update is accepted, flagged as unchanged, and cannot be attested", () => {
+  // The PDS applyWrites path reports an update for every write it is given, even when the record
+  // is identical, so this can show up in real traffic and must not be refused.
+  const p = mixed();
+  const same = p.after.records.get(path(9)) as Blk;
+  const withNoop = { ...p.body, blocks: car(p.signed.cid, [...p.blocks, same]), ops: [...p.ops, { action: "update", path: path(9), cid: same.cid, prev: same.cid }] };
+  const frame = frameOf(withNoop);
+  const attest = (proof: RecommendationAtprotoFirehoseResult, at: string) => createRecommendationProofAttestation({ proof, select: { path: at }, subjectId: "subject", sourceIds: ["source"], kind: "starter_pack_provenance", claim: "record is in the signed repo", verifierId: "repo-check" } as never);
+  for (const extra of [{}, { repo: { rev: minutes(5), dataCid: p.before.rootCid.toString() } }]) {
+    const result = run(frame, extra);
+    assert.ok(result.verified && result.event === "commit", reasonOf(result));
+    if (!result.verified || result.event !== "commit") continue;
+    const noop = result.operations.find((o) => o.path === path(9));
+    assert.equal(noop?.unchanged, true);
+    assert.equal(noop?.action, "update");
+    // Real changes carry no flag, including a real update.
+    assert.deepEqual(result.operations.filter((o) => o.unchanged === true).map((o) => o.path), [path(9)]);
+    assert.deepEqual(attest(result, path(9)), { issued: false, reason: "record_absent" });
+    assert.equal(attest(result, path(5)).issued, true);
+  }
+  // A lie is still a lie: a same-bytes update for a record the tree does not hold, or holds as something else.
+  const other = p.after.records.get(path(10)) as Blk;
+  assert.equal(reasonOf(run(frameOf({ ...withNoop, blocks: car(p.signed.cid, [...p.blocks, other]), ops: [...p.ops, { action: "update", path: path(9), cid: other.cid, prev: other.cid }] }))), "op_mismatch");
+});
+
 test("prevData is required, and has to be what the operations lead back to", () => {
   const p = mixed();
   assert.equal(reasonOf(run(frameOf({ ...p.body, prevData: sha256Cid(new Uint8Array([4]), CODEC_DAG_CBOR) }))), "prev_data_mismatch");
