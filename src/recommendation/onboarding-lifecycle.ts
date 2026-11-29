@@ -184,6 +184,8 @@ export interface RecommendationOnboardingRefreshResultWithSetExclusions extends 
   verifierId?: string;
   verifiedKinds?: RecommendationEvidenceVerification["verifiedKinds"];
   storedEventsNotChecked?: number;
+  /** Items accepted only on `app_observed` attestations. Left out when none. They are not counted as verified. */
+  appObservedItems?: number;
 }
 
 export interface RecommendationOnboardingLifecycleOptions {
