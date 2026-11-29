@@ -653,6 +653,31 @@ test("synthetic repo: a record map with a $link or $bytes key cannot pass for a 
   assert.equal(run({ $type: COLLECTION, link: "plain", bytes: "plain" }).verified, true);
 });
 
+test("input fields are read once, so a getter cannot make the checked values differ from the used ones", () => {
+  const reads: Record<string, number> = {};
+  const flipping = (name: string, first: unknown, later: unknown) => ({
+    get [name]() { reads[name] = (reads[name] ?? 0) + 1; return reads[name] === 1 ? first : later; }
+  });
+  const base = realInput("present");
+  // did: valid on the first read, something else after. The DID document and commit belong to the first one.
+  const didInput = Object.defineProperties({ ...base }, Object.getOwnPropertyDescriptors(flipping("did", base.did, "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"))) as RecommendationAtprotoRepoProofInput;
+  const didResult = verifyRecommendationAtprotoRepoRecordProof(didInput);
+  assert.equal(didResult.verified, true);
+  if (didResult.verified) assert.equal(didResult.did, base.did);
+  assert.equal(reads.did, 1);
+  // maxCommitAgeMs: a sane limit on the first read, a huge one later. The first one has to decide.
+  const s = signer();
+  const tree = buildTree();
+  const c = commit(s, tree.root.cid, { rev: tid(Date.parse("2020-01-01T00:00:00Z")) });
+  const ageInput = Object.defineProperties({ ...syntheticInput(s, car(c.cid, [c, ...tree.blocks]), tree.keys.mid) }, Object.getOwnPropertyDescriptors(flipping("maxCommitAgeMs", 3_600_000, Number.MAX_SAFE_INTEGER))) as RecommendationAtprotoRepoProofInput;
+  assert.equal(reasonOf(verifyRecommendationAtprotoRepoRecordProof(ageInput)), "stale_commit");
+  assert.equal(reads.maxCommitAgeMs, 1);
+  // car: the first read is the real CAR, later reads are junk.
+  const carInput = Object.defineProperties({ ...base }, Object.getOwnPropertyDescriptors(flipping("car", base.car, new Uint8Array(4)))) as RecommendationAtprotoRepoProofInput;
+  assert.equal(verifyRecommendationAtprotoRepoRecordProof(carInput).verified, true);
+  assert.equal(reads.car, 1);
+});
+
 test("maxCommitAgeMs refuses an old commit, and leaves repos alone when it is not set", () => {
   const s = signer();
   const tree = buildTree();

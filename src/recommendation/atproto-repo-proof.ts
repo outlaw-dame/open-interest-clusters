@@ -303,10 +303,10 @@ function validateCommit(raw: DagCborValue, did: string): { data: RepoCid; rev: s
 export function verifyRecommendationAtprotoRepoRecordProof(input: RecommendationAtprotoRepoProofInput): RecommendationAtprotoRepoProofResult {
   try {
     if (input === null || typeof input !== "object") refuse("invalid_input");
-    if (!(input.car instanceof Uint8Array)) refuse("invalid_input");
-    // Read each coordinate once. Everything below, and the result, uses these copies, so a getter or a
+    // Read each field once. Everything below, and the result, uses these copies, so a getter or a
     // later write to `input` cannot make the checked values differ from the ones reported or attested.
-    const { did, collection, rkey } = input;
+    const { car: carBytes, did, collection, rkey, didDocument, maxCommitAgeMs } = input;
+    if (!(carBytes instanceof Uint8Array)) refuse("invalid_input");
     if (typeof did !== "string" || did.length > 2_048 || !DID_PATTERN.test(did)) refuse("invalid_input");
     if (typeof collection !== "string" || collection.length > 317 || !NSID_PATTERN.test(collection)) refuse("invalid_input");
     if (typeof rkey !== "string" || !RKEY_PATTERN.test(rkey) || rkey === "." || rkey === "..") refuse("invalid_input");
@@ -318,11 +318,11 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
     }
     const nowMs = Date.parse(nowIso);
     const limits = normalizeLimits(input.limits);
-    if (input.maxCommitAgeMs !== undefined && (!Number.isSafeInteger(input.maxCommitAgeMs) || input.maxCommitAgeMs < 1)) refuse("invalid_input");
+    if (maxCommitAgeMs !== undefined && (!Number.isSafeInteger(maxCommitAgeMs) || maxCommitAgeMs < 1)) refuse("invalid_input");
 
     let car;
     try {
-      car = readCar(input.car, limits);
+      car = readCar(carBytes as Uint8Array, limits);
     } catch (error) {
       return refuseResult(error instanceof DagCborError ? (error.reason === "malformed_cbor" || error.reason === "malformed_cid" ? "malformed_car" : error.reason) : "malformed_car");
     }
@@ -332,7 +332,7 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
 
     let imported;
     try {
-      imported = importAtprotoMultikey(findDidDocumentMultikey(input.didDocument, did, "#atproto"));
+      imported = importAtprotoMultikey(findDidDocumentMultikey(didDocument, did, "#atproto"));
     } catch (error) {
       return refuseResult(error instanceof MultikeyError ? error.reason : "malformed_key");
     }
@@ -350,7 +350,7 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
     // Only after the signature: a commit dated in the future by more than a few minutes is not honest.
     const revMs = tidTimeMs(rev) as number;
     if (revMs > nowMs + MAX_FUTURE_COMMIT_MS) refuse("future_commit");
-    if (input.maxCommitAgeMs !== undefined && nowMs - revMs > input.maxCommitAgeMs) refuse("stale_commit");
+    if (maxCommitAgeMs !== undefined && nowMs - revMs > maxCommitAgeMs) refuse("stale_commit");
 
     const target = `${collection}/${rkey}`;
     const found = walkTree(data, target, car.blocks);
