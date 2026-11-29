@@ -31,19 +31,37 @@ export const RECOMMENDATION_EVIDENCE_ATTESTATION_SCHEMA_VERSION = "recommendatio
  * How the evidence was checked. The first two only establish where the data came from (an HTTPS
  * origin, optionally with an authenticated fetch). The rest mean a signature was verified.
  * `atproto_label_signature` is issued by `createRecommendationAtprotoLabelAttestation`. Every
- * mechanism carries a content digest.
+ * mechanism carries a content digest. `app_observed` is different in kind: nothing was fetched from
+ * or checked against a provider, the application only says it saw the event itself. It is allowed
+ * for lifecycle events only, its authority is always `provider_probe`, and a result never calls it verified.
  */
 export const RECOMMENDATION_EVIDENCE_ATTESTATION_MECHANISMS = [
   "https_origin",
   "authenticated_fetch",
   "protocol_signature",
   "application_signature",
-  "atproto_label_signature"
+  "atproto_label_signature",
+  "app_observed"
 ] as const;
 export type RecommendationEvidenceAttestationMechanism = typeof RECOMMENDATION_EVIDENCE_ATTESTATION_MECHANISMS[number];
 
-/** `origin` means the data came from the right place. `signature` means a signature was checked. */
-export type RecommendationEvidenceAttestationProof = "origin" | "signature";
+/**
+ * `origin` means the data came from the right place. `signature` means a signature was checked.
+ * `app_observed` means only that the application generated the event, with no provider check at all.
+ * Strength runs signature, then origin, then app_observed.
+ */
+export type RecommendationEvidenceAttestationProof = "app_observed" | "origin" | "signature";
+
+// A policy accepts an attestation whose rank is at least the required one. Anything not listed here has no rank and is refused.
+const PROOF_RANK: Readonly<Record<RecommendationEvidenceAttestationProof, number>> = Object.freeze({ app_observed: 1, origin: 2, signature: 3 });
+
+function isProofClass(proof: unknown): proof is RecommendationEvidenceAttestationProof {
+  return typeof proof === "string" && Object.hasOwn(PROOF_RANK, proof);
+}
+
+function proofRank(proof: unknown): number {
+  return isProofClass(proof) ? PROOF_RANK[proof] : 0;
+}
 
 export const DEFAULT_RECOMMENDATION_EVIDENCE_ATTESTATION_MAX_AGE_MS = 15 * 60_000;
 export const MAX_RECOMMENDATION_EVIDENCE_ATTESTATION_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
@@ -109,6 +127,7 @@ const ISSUED = new WeakSet<object>();
 export function recommendationEvidenceAttestationProof(
   mechanism: RecommendationEvidenceAttestationMechanism
 ): RecommendationEvidenceAttestationProof {
+  if (mechanism === "app_observed") return "app_observed";
   return mechanism === "https_origin" || mechanism === "authenticated_fetch" ? "origin" : "signature";
 }
 
@@ -186,6 +205,9 @@ export function createRecommendationEvidenceAttestation(input: unknown): Recomme
   const mechanism = record.mechanism as RecommendationEvidenceAttestationMechanism;
   const authority = record.authority as RecommendationProviderDiscoveryAuthority;
   const proof = recommendationEvidenceAttestationProof(mechanism);
+  if (proof === "app_observed" && (record.kind !== "lifecycle_event" || authority !== "provider_probe")) {
+    throw new TypeError("An app_observed attestation is only valid for lifecycle events with provider_probe authority.");
+  }
   if (proof === "origin" && !recommendationProviderDiscoveryAuthorityAtLeast("protocol_native", authority)) {
     throw new TypeError("An origin-only attestation cannot claim more than protocol_native authority.");
   }
@@ -228,7 +250,7 @@ export interface RecommendationEvidenceAttestationRequirement {
   kind: RecommendationEvidenceKind;
   /** The caller's clock, RFC 3339. */
   now: string;
-  /** `signature` refuses origin-only attestations. */
+  /** The weakest proof class accepted. `signature` refuses origin-only attestations, and `origin` refuses `app_observed`. */
   requiredProof: RecommendationEvidenceAttestationProof;
   minimumAuthority: RecommendationProviderDiscoveryAuthority;
   /** Default 15 minutes, at most 7 days. */
@@ -271,7 +293,7 @@ export function evaluateRecommendationEvidenceAttestation(
   }
   const wanted = [...new Set(requirement.sourceIds.map((id) => boundedText(id, MAX_ID_LENGTH, "Invalid recommendation evidence requirement source.")))].sort();
   if (!KIND_SET.has(requirement.kind)) throw new TypeError("Invalid recommendation evidence requirement kind.");
-  if (requirement.requiredProof !== "origin" && requirement.requiredProof !== "signature") throw new TypeError("Invalid recommendation evidence requirement proof.");
+  if (!isProofClass(requirement.requiredProof)) throw new TypeError("Invalid recommendation evidence requirement proof.");
   if (!AUTHORITY_SET.has(requirement.minimumAuthority)) throw new TypeError("Invalid recommendation evidence requirement authority.");
   const maxAgeMs = requirement.maxAgeMs ?? DEFAULT_RECOMMENDATION_EVIDENCE_ATTESTATION_MAX_AGE_MS;
   if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1 || maxAgeMs > MAX_RECOMMENDATION_EVIDENCE_ATTESTATION_MAX_AGE_MS) {
@@ -290,8 +312,9 @@ export function evaluateRecommendationEvidenceAttestation(
   if (verifiedMs > nowMs) return reject("future_dated");
   if (nowMs - verifiedMs > maxAgeMs) return reject("expired");
   if (attestation.expiresAt !== undefined && Date.parse(attestation.expiresAt) <= nowMs) return reject("attestation_expired");
-  if (requirement.requiredProof === "signature" && attestation.proof !== "signature") return reject("proof_insufficient");
-  if (!recommendationProviderDiscoveryAuthorityAtLeast(attestation.authority, requirement.minimumAuthority)) return reject("authority_insufficient");
+  if (proofRank(attestation.proof) < proofRank(requirement.requiredProof)) return reject("proof_insufficient");
+  // The authority of an app_observed attestation is fixed and says nothing about a provider, so it is not compared.
+  if (attestation.proof !== "app_observed" && !recommendationProviderDiscoveryAuthorityAtLeast(attestation.authority, requirement.minimumAuthority)) return reject("authority_insufficient");
   if (!constantTimeEqual(attestation.contentDigest, requirement.contentDigest)) return reject("digest_mismatch");
   return Object.freeze({ verified: true as const });
 }
@@ -348,6 +371,10 @@ export function createRecommendationAttestationEvidenceVerifier(options: Recomme
         contentDigest: recommendationEvidenceContentDigest(evidence),
         ...(maxAgeMs === undefined ? {} : { maxAgeMs })
       });
+      // Same labelling rule as the policy verifier: an app_observed attestation is never reported as a plain verification.
+      if (result.verified && isIssuedRecommendationEvidenceAttestation(attestation) && attestation.proof === "app_observed") {
+        return { verified: true, appObserved: true };
+      }
       return { verified: result.verified };
     }
   });
@@ -383,7 +410,9 @@ export function recommendationEvidenceAttestationSourceIds(kind: RecommendationE
 export interface RecommendationEvidenceAttestationPolicyOptions {
   /**
    * Turns the policy on. `signature` accepts only attestations whose mechanism verified a signature.
-   * `origin` also accepts an attestation that only says the data came from the right origin. Leave it
+   * `origin` also accepts an attestation that only says the data came from the right origin.
+   * `app_observed` also accepts lifecycle events the app says it generated itself, which are counted
+   * in `appObservedItems` and never reported as verified. Leave it
    * out and nothing about evidence changes: it is used as supplied and results say `unverified`.
    */
   minimumAttestation: RecommendationEvidenceAttestationProof;
@@ -407,9 +436,9 @@ function attestationCovers(
   evidence: unknown,
   context: RecommendationEvidenceVerifierContext,
   policy: { minimumAttestation: RecommendationEvidenceAttestationProof; minimumAuthority: RecommendationProviderDiscoveryAuthority; maxAgeMs?: number }
-): boolean {
+): "none" | "checked" | "app_observed" {
   const attestations = context.attestations;
-  if (!Array.isArray(attestations) || attestations.length === 0) return false;
+  if (!Array.isArray(attestations) || attestations.length === 0) return "none";
   let requirement: RecommendationEvidenceAttestationRequirement;
   try {
     requirement = {
@@ -424,17 +453,21 @@ function attestationCovers(
     };
   } catch {
     // Evidence that cannot be hashed or names no source cannot be attested.
-    return false;
+    return "none";
   }
+  let covered: "none" | "checked" | "app_observed" = "none";
   for (const candidate of attestations) {
     if (!isIssuedRecommendationEvidenceAttestation(candidate) || candidate.contentDigest !== requirement.contentDigest) continue;
     try {
-      if (evaluateRecommendationEvidenceAttestation(candidate, requirement).verified) return true;
+      if (!evaluateRecommendationEvidenceAttestation(candidate, requirement).verified) continue;
+      // An origin or signature attestation outranks an app_observed one on the same item, so stop at the first.
+      if (candidate.proof !== "app_observed") return "checked";
+      covered = "app_observed";
     } catch {
       // A requirement that cannot be evaluated counts as not covered.
     }
   }
-  return false;
+  return covered;
 }
 
 /**
@@ -448,7 +481,7 @@ export function normalizeRecommendationEvidenceVerificationOptions(options: unkn
     return normalizeRecommendationEvidenceVerifierOptions(options);
   }
   const { minimumAttestation, minimumAttestationAuthority, attestationMaxAgeMs, verifier, ...rest } = options as Partial<RecommendationEvidenceAttestationPolicyOptions> & Partial<RecommendationEvidenceVerifierOptions>;
-  if (minimumAttestation !== "origin" && minimumAttestation !== "signature") throw new TypeError("Invalid recommendation attestation policy.");
+  if (!isProofClass(minimumAttestation)) throw new TypeError("Invalid recommendation attestation policy.");
   const minimumAuthority = minimumAttestationAuthority ?? "protocol_native";
   // Same checks as a per-item requirement, so a bad setting fails now and not on the first item.
   evaluateRecommendationEvidenceAttestation(undefined, {
@@ -463,9 +496,15 @@ export function normalizeRecommendationEvidenceVerificationOptions(options: unkn
   const policy = { minimumAttestation, minimumAuthority, ...(attestationMaxAgeMs === undefined ? {} : { maxAgeMs: attestationMaxAgeMs }) };
   const combined: RecommendationEvidenceVerifier = Object.freeze({
     id: verifier?.id ?? ATTESTATION_POLICY_VERIFIER_ID,
-    verify(evidence: unknown, context: RecommendationEvidenceVerifierContext) {
-      if (!attestationCovers(evidence, context, policy)) return { verified: false };
-      return verifier === undefined ? { verified: true } : verifier.verify(evidence, context);
+    async verify(evidence: unknown, context: RecommendationEvidenceVerifierContext) {
+      const covered = attestationCovers(evidence, context, policy);
+      if (covered === "none") return { verified: false };
+      const own = verifier === undefined ? { verified: true } : await verifier.verify(evidence, context);
+      // Only ever lowers trust: the label sticks when the app_observed attestation was the only cover.
+      if (covered === "app_observed" && own !== null && typeof own === "object" && (own as { verified?: unknown }).verified === true) {
+        return { verified: true, appObserved: true };
+      }
+      return own;
     }
   });
   return normalizeRecommendationEvidenceVerifierOptions({ ...rest, verifier: combined });

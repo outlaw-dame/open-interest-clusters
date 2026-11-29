@@ -33,7 +33,7 @@ export interface RecommendationEvidenceVerifierContext {
 }
 
 /**
- * Implemented by the application. Return exactly `{ verified: true }` to accept. Anything else,
+ * Implemented by the application. Return exactly `{ verified: true }` to accept (a result may also carry `appObserved: true`, see below). Anything else,
  * including `{ verified: false }`, a thrown error, a timeout or a malformed value, rejects the evidence.
  * Replay detection (nonce or event ID seen before) belongs here too, because only the verifier knows
  * what its signatures cover.
@@ -41,7 +41,10 @@ export interface RecommendationEvidenceVerifierContext {
 export interface RecommendationEvidenceVerifier {
   /** Short stable name that is reported next to a verified result, such as the name of the check it performs. */
   readonly id: string;
-  verify(evidence: unknown, context: RecommendationEvidenceVerifierContext): Promise<{ verified: boolean }> | { verified: boolean };
+  verify(
+    evidence: unknown,
+    context: RecommendationEvidenceVerifierContext
+  ): Promise<{ verified: boolean; appObserved?: boolean }> | { verified: boolean; appObserved?: boolean };
 }
 
 export interface RecommendationEvidenceVerifierOptions {
