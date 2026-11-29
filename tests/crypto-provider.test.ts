@@ -260,6 +260,18 @@ test("a public JWK may carry certificate chains and key operations, as the stand
   }
 });
 
+test("a public JWK with numeric members such as exp and iat still imports, and a non-finite number does not", async () => {
+  const vector = VECTORS[0] as Vector;
+  const jwk = { ...(vector.jwk as Record<string, string>), exp: 1_900_000_000, iat: 1_700_000_000, nbf: 0 };
+  for (const [name, provider] of PROVIDERS) {
+    const key = await provider.importPublicKey({ format: "jwk", jwk });
+    assert.equal(await provider.verifySignature(ED25519, key, vector.data, vector.signature), true, name);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...jwk, exp: bad } }), (error: unknown) => error instanceof CryptoProviderError, `${name} ${bad}`);
+    }
+  }
+});
+
 test("a key imported by one provider cannot be used with another, and a hand-made key does nothing", async () => {
   const vector = VECTORS[0] as Vector;
   const fromNode = await nodeProvider.importPublicKey(inputFor(vector, "jwk") as never);
