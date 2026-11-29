@@ -50,6 +50,10 @@ export * from "./recommendation/profile-persistence-transition.js";
 export * from "./recommendation/curated-account-set-candidate-source.js";
 export * from "./recommendation/curated-account-set-change-diff.js";
 export {
+  createRecommendationPublicJsonCuratedAccountSetTransport,
+  type RecommendationPublicJsonCuratedAccountSetTransportOptions
+} from "./recommendation/curated-account-set-origin-transport.js";
+export {
   RECOMMENDATION_ORIGIN_READ_RECEIPT_SCHEMA_VERSION,
   isIssuedRecommendationOriginReadReceipt,
   type RecommendationOriginReadReceipt
