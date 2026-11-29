@@ -132,6 +132,30 @@ export type {
   RecommendationAtprotoRepoVerificationResult,
   RecommendationAtprotoRepoVerified
 } from "./recommendation/atproto-repo-verification.js";
+export {
+  DEFAULT_RECOMMENDATION_ATPROTO_FIREHOSE_LIMITS,
+  HARD_RECOMMENDATION_ATPROTO_FIREHOSE_LIMITS,
+  RECOMMENDATION_ATPROTO_FIREHOSE_FAILURES,
+  inspectRecommendationAtprotoFirehoseFrame,
+  verifyRecommendationAtprotoFirehoseFrame
+} from "./recommendation/atproto-firehose-verification.js";
+export type {
+  RecommendationAtprotoFirehoseCommitVerified,
+  RecommendationAtprotoFirehoseFailure,
+  RecommendationAtprotoFirehoseInput,
+  RecommendationAtprotoFirehoseInspection,
+  RecommendationAtprotoFirehoseLimits,
+  RecommendationAtprotoFirehoseOperation,
+  RecommendationAtprotoFirehoseRefused,
+  RecommendationAtprotoFirehoseRepoState,
+  RecommendationAtprotoFirehoseResult,
+  RecommendationAtprotoFirehoseShapeOnly,
+  RecommendationAtprotoFirehoseStreamError,
+  RecommendationAtprotoFirehoseStreamState,
+  RecommendationAtprotoFirehoseSyncVerified,
+  RecommendationAtprotoFirehoseUnsupported,
+  RecommendationAtprotoFirehoseUnverifiable
+} from "./recommendation/atproto-firehose-verification.js";
 export * from "./recommendation/proof-attestation.js";
 export * from "./recommendation/atproto-query-labels-client.js";
 export * from "./recommendation/atproto-subscribe-labels-client.js";

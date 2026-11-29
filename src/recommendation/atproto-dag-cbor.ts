@@ -192,11 +192,20 @@ class Decoder {
   }
 }
 
-/** Decodes exactly one DAG-CBOR value that fills `bytes`. Throws DagCborError. */
-export function decodeDagCbor(bytes: Uint8Array, limits: DagCborLimits = DEFAULT_DAG_CBOR_LIMITS): DagCborValue {
+/**
+ * Decodes the first DAG-CBOR value in `bytes` and says where it ends, for streams that put two items
+ * back to back. The limits apply to this one item. Throws DagCborError.
+ */
+export function decodeDagCborPrefix(bytes: Uint8Array, limits: DagCborLimits = DEFAULT_DAG_CBOR_LIMITS): { value: DagCborValue; end: number } {
   const decoder = new Decoder(bytes, limits);
   const value = decoder.value(0);
-  if (decoder.pos !== bytes.length) fail("malformed_cbor");
+  return { value, end: decoder.pos };
+}
+
+/** Decodes exactly one DAG-CBOR value that fills `bytes`. Throws DagCborError. */
+export function decodeDagCbor(bytes: Uint8Array, limits: DagCborLimits = DEFAULT_DAG_CBOR_LIMITS): DagCborValue {
+  const { value, end } = decodeDagCborPrefix(bytes, limits);
+  if (end !== bytes.length) fail("malformed_cbor");
   return value;
 }
 

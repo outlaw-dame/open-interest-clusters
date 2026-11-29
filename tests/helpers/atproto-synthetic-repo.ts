@@ -160,7 +160,7 @@ export interface BuiltRepo {
   rootCid: RepoCid;
   /** The MST node blocks, root first. */
   nodes: Blk[];
-  /** One record block per path, in the order the paths were given. */
+  /** The record blocks the builder made. Empty when the caller supplied only record CIDs. */
   records: Map<string, Blk>;
 }
 
@@ -171,10 +171,18 @@ const textBytes = (text: string) => new TextEncoder().encode(text);
  * keys sit on the layer their hash says, children are exactly one layer down, and empty nodes fill any
  * gap so no link skips a layer. This follows the repository spec, not the code under test.
  */
-export function buildMst(paths: string[]): BuiltRepo {
+export function buildMst(paths: string[], recordFor: (path: string) => Blk | RepoCid = (path) => blk({ $type: COLLECTION, path })): BuiltRepo {
   const sorted = [...new Set(paths)].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
   const records = new Map<string, Blk>();
-  for (const path of sorted) records.set(path, blk({ $type: COLLECTION, path }));
+  const values = new Map<string, RepoCid>();
+  for (const path of sorted) {
+    const made = recordFor(path);
+    if (made instanceof RepoCid) values.set(path, made);
+    else {
+      records.set(path, made);
+      values.set(path, made.cid);
+    }
+  }
   const heights = new Map(sorted.map((p) => [p, atprotoMstKeyHeight(p)]));
   const nodes: Blk[] = [];
 
@@ -199,7 +207,7 @@ export function buildMst(paths: string[]): BuiltRepo {
     own.forEach((key, i) => {
       const full = textBytes(key);
       const shared = commonPrefix(previous, full);
-      entries.push({ k: full.subarray(shared), p: shared, t: build(groups[i + 1] as string[], layer - 1), v: (records.get(key) as Blk).cid });
+      entries.push({ k: full.subarray(shared), p: shared, t: build(groups[i + 1] as string[], layer - 1), v: values.get(key) as RepoCid });
       previous = full;
     });
     const left = build(groups[0] as string[], layer - 1);

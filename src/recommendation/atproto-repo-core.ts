@@ -157,6 +157,35 @@ export function readMstNode<R extends string = "malformed_tree">(bytes: Uint8Arr
   return { left: left as RepoCid | null, entries };
 }
 
+export interface RepoPath {
+  path: string;
+  collection: string;
+  rkey: string;
+}
+
+/** `collection/rkey` with a valid NSID and record key, or a refusal. A second slash lands in the rkey, which the pattern refuses. */
+export function parseRepoPathText<R extends string = "invalid_record_path">(path: string, reason: R = "invalid_record_path" as R): RepoPath {
+  const slash = path.indexOf("/");
+  if (slash < 0) return refuse(reason);
+  const collection = path.slice(0, slash);
+  const rkey = path.slice(slash + 1);
+  if (collection.length > 317 || !NSID_PATTERN.test(collection) || !RKEY_PATTERN.test(rkey) || rkey === "." || rkey === "..") return refuse(reason);
+  return { path, collection, rkey };
+}
+
+const pathDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** Like parseRepoPathText, for an MST key that is still bytes. */
+export function parseRepoPath(key: Uint8Array): RepoPath {
+  let path: string;
+  try {
+    path = pathDecoder.decode(key);
+  } catch {
+    return refuse("invalid_record_path");
+  }
+  return parseRepoPathText(path);
+}
+
 /** The JSON form of a decoded record (`$link`, `$bytes`), deep-frozen. A map using those names as keys is refused. */
 export function toJson(value: DagCborValue): unknown {
   if (value instanceof RepoCid) return Object.freeze({ $link: value.toString() });

@@ -3,20 +3,20 @@ import { CODEC_DAG_CBOR, DEFAULT_CAR_LIMITS, RepoCid, decodeDagCbor, indexCar, t
 import type { AtprotoKeyType } from "./atproto-multikey.js";
 import {
   DID_PATTERN,
-  NSID_PATTERN,
-  RKEY_PATTERN,
   atprotoMstKeyHeight,
   carFailure,
   checkRevTime,
   compareKeys,
   decodeBlock,
   isMap,
+  parseRepoPath,
   readMstNode,
   refuse,
   refusalReason,
   toJson,
   validateCommit,
-  verifyCommitSignature
+  verifyCommitSignature,
+  type RepoPath
 } from "./atproto-repo-core.js";
 import { registerVerifiedProofResult } from "./proof-registry.js";
 import { normalizeStrictRfc3339Timestamp } from "./strict-rfc3339.js";
@@ -159,7 +159,6 @@ export type RecommendationAtprotoRepoVerificationResult =
 type Failure = RecommendationAtprotoRepoVerificationFailure;
 
 const LIMIT_KEYS = ["maxCarBytes", "maxBlocks", "maxBlockBytes", "maxRecords", "maxMstDepth", "maxEntriesPerNode"] as const;
-const keyDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 function normalizeLimits(limits: unknown): RecommendationAtprotoRepoLimits {
   const out = { ...DEFAULT_RECOMMENDATION_ATPROTO_REPO_LIMITS };
@@ -172,28 +171,6 @@ function normalizeLimits(limits: unknown): RecommendationAtprotoRepoLimits {
     out[key] = value;
   }
   return out;
-}
-
-/** `collection/rkey` with a valid NSID and record key, or a refusal. A second slash lands in the rkey, which the pattern refuses. */
-function parseRepoPath(key: Uint8Array): RepoPath {
-  let path: string;
-  try {
-    path = keyDecoder.decode(key);
-  } catch {
-    return refuse("invalid_record_path");
-  }
-  const slash = path.indexOf("/");
-  if (slash < 0) return refuse("invalid_record_path");
-  const collection = path.slice(0, slash);
-  const rkey = path.slice(slash + 1);
-  if (collection.length > 317 || !NSID_PATTERN.test(collection) || !RKEY_PATTERN.test(rkey) || rkey === "." || rkey === "..") return refuse("invalid_record_path");
-  return { path, collection, rkey };
-}
-
-interface RepoPath {
-  path: string;
-  collection: string;
-  rkey: string;
 }
 
 interface Located extends RepoPath {

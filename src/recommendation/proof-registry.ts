@@ -19,7 +19,8 @@ export type RecommendationVerifiedProofType =
   | "http_message_signature"
   | "object_integrity_proof"
   | "atproto_repo_record"
-  | "atproto_repo";
+  | "atproto_repo"
+  | "atproto_firehose_commit";
 
 interface Entry {
   material: () => unknown;
