@@ -184,6 +184,9 @@ const MAX_URL_CHARS = 8_192;
 const MAX_KEY_ID_CHARS = 2_048;
 const MAX_NONCE_CHARS = 256;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
+// A Uint8Array subclass can override `length` and `byteLength`, so the size check reads the real byte
+// count through the %TypedArray% getter, which no subclass can replace.
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "byteLength")?.get as (this: Uint8Array) => number;
 const DEFAULT_MAX_AGE_MS = 5 * 60_000;
 const MAX_MAX_AGE_MS = 24 * 60 * 60_000;
 const DEFAULT_CLOCK_SKEW_MS = 60_000;
@@ -256,7 +259,7 @@ function normalizeMessage(message: unknown): NormalizedMessage {
   }
   let body: Uint8Array | undefined;
   if (m.body !== undefined) {
-    if (!(m.body instanceof Uint8Array) || m.body.length > MAX_BODY_BYTES) refuse("invalid_input");
+    if (!(m.body instanceof Uint8Array) || typedArrayByteLength.call(m.body) > MAX_BODY_BYTES) refuse("invalid_input");
     // Copy now. The digest check and the attestation both work from these bytes, so the caller reusing
     // or overwriting its buffer later (a pooled read buffer, say) cannot change what was verified.
     body = new Uint8Array(m.body);
