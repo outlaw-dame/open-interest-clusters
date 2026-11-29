@@ -841,3 +841,30 @@ test("cavage parameter parsing is strict", async () => {
     assert.equal(result.verified, false, header);
   }
 });
+
+// --- ml-dsa-44 (Mastodon 5.0 verifies it, this library does not) -------------------------------
+
+test("an RFC 9421 signature claiming ml-dsa-44 is refused with a fixed reason and never verifies", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  // A genuine Ed25519 signature that merely labels itself ml-dsa-44 must not pass.
+  const claimed = signRfc9421({ key: ed.privateKey, algorithm: "ml-dsa-44" });
+  const result = await verifyRecommendationHttpMessageSignature(messageWith(claimed), policy({}, { k1: { key: ed.publicKey } }));
+  assert.deepEqual(result, { verified: false, reason: "algorithm_mismatch" });
+  // A resolver that declares ml-dsa-44 for a key we can handle is refused as well.
+  const plain = signRfc9421({ key: ed.privateKey });
+  const declared = await verifyRecommendationHttpMessageSignature(messageWith(plain), policy({}, { k1: { key: ed.publicKey, algorithm: "ml-dsa-44" as never } }));
+  assert.deepEqual(declared, { verified: false, reason: "algorithm_mismatch" });
+  // Listing it in the policy does not switch anything on.
+  const listed = await verifyRecommendationHttpMessageSignature(messageWith(claimed), policy({ algorithms: ["ml-dsa-44" as never, "ed25519"] }, { k1: { key: ed.publicKey } }));
+  assert.equal(listed.verified, false);
+  assert.ok(!JSON.stringify([result, declared, listed]).includes("ml-dsa"), "the reason must not echo the attacker supplied algorithm name");
+});
+
+test("a cavage signature naming ml-dsa-44 is refused with a fixed reason and never verifies", async () => {
+  const header = `keyId="Test",algorithm="ml-dsa-44",headers="(request-target) host date",signature="${V.cavage.basic}"`;
+  const result = await verifyRecommendationHttpMessageSignature(cavageMessage(header), cavagePolicy());
+  assert.deepEqual(result, { verified: false, reason: "unsupported_algorithm" });
+  // The same vector with its real algorithm still verifies, so the refusal above is about the name.
+  const control = `keyId="Test",algorithm="rsa-sha256",headers="(request-target) host date",signature="${V.cavage.basic}"`;
+  assert.equal((await verifyRecommendationHttpMessageSignature(cavageMessage(control), cavagePolicy())).verified, true);
+});
