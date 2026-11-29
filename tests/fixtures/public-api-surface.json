@@ -561,6 +561,7 @@
     "serializeRecommendationEmbeddingRecord",
     "serializeRecommendationProfileStoreRecord",
     "serveCandidates",
+    "sha256Bytes",
     "sha256Fingerprint",
     "sha256FingerprintAsync",
     "sha256Hex",

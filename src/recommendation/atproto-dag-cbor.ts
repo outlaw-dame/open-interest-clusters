@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Sync, timingSafeEqualBytes } from "../runtime/sync-crypto.js";
 
 // Internal. A small strict DAG-CBOR codec plus CID and CAR v1 readers, bounded for untrusted input.
 // It exists for ATProto repo proofs (see atproto-repo-proof.ts) and covers the ATProto data model
@@ -66,7 +66,7 @@ export function readCid(bytes: Uint8Array, offset: number): { cid: RepoCid; end:
 export function sha256Cid(data: Uint8Array, codec: number): RepoCid {
   const out = new Uint8Array(CID_BYTES);
   out.set([0x01, codec, HASH_SHA2_256, 0x20]);
-  out.set(createHash("sha256").update(data).digest(), 4);
+  out.set(sha256Sync(data), 4);
   return new RepoCid(out);
 }
 
@@ -344,7 +344,7 @@ export function indexCar(bytes: Uint8Array, limits: CarLimits): CarIndex {
     }
     const start = section.end + CID_BYTES;
     const end = section.end + section.value;
-    if (!createHash("sha256").update(bytes.subarray(start, end)).digest().equals(Buffer.from(cid.digest))) fail("block_hash_mismatch");
+    if (!timingSafeEqualBytes(sha256Sync(bytes.subarray(start, end)), cid.digest)) fail("block_hash_mismatch");
     const key = cid.toString();
     if (ranges.has(key)) duplicateBlocks += 1;
     else ranges.set(key, { start, end });

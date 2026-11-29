@@ -1,4 +1,5 @@
-import { createHash, verify } from "node:crypto";
+import { verify } from "node:crypto";
+import { sha256Sync } from "../runtime/sync-crypto.js";
 import {
   CODEC_DAG_CBOR,
   DagCborError,
@@ -86,7 +87,7 @@ export function carFailure(error: unknown): "car_too_large" | "too_many_blocks" 
 
 /** Number of leading zero 2-bit pairs in sha-256(key). This is the layer an MST key lives on. */
 export function atprotoMstKeyHeight(key: string): number {
-  const digest = createHash("sha256").update(key, "utf8").digest();
+  const digest = sha256Sync(key);
   let height = 0;
   for (const byte of digest) {
     for (let shift = 6; shift >= 0; shift -= 2) {

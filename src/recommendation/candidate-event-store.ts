@@ -1,6 +1,6 @@
 import { deleteStoredRecommendationCandidateEvents, markRecommendationCandidateEventDeletionInvalidator } from "./candidate-event-deletion-registry.js";
-import { randomUUID } from "node:crypto";
 import { sha256Hex } from "../runtime/hash.js";
+import { randomUuid } from "../runtime/sync-crypto.js";
 import {
   MAX_RECOMMENDATION_CANDIDATE_LIFECYCLE_EVENTS,
   normalizeRecommendationCandidateLifecycleEvents,
@@ -329,7 +329,7 @@ export async function checkRecommendationCandidateEventStoreCompareAndSet(
 ): Promise<RecommendationCandidateEventCompareAndSetCheck> {
   assertRecommendationCandidateEventStore(store);
   if (store.supportsCompareAndSet !== true) return { status: "failed", reason: "not_declared" };
-  const subjectId = options.probeSubjectId ?? `cas-conformance-probe-${randomUUID()}`;
+  const subjectId = options.probeSubjectId ?? `cas-conformance-probe-${randomUuid()}`;
   assertValidRecommendationProfileSubjectId(subjectId);
   const base = (options.now ?? Date.now)();
   const at = (offset: number) => new Date(base + offset).toISOString();

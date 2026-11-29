@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { sha256HexSync, timingSafeEqualBytes } from "../runtime/sync-crypto.js";
 import { hasUnsafeControlCharacter } from "./control-characters.js";
 import {
   RECOMMENDATION_EVIDENCE_KINDS,
@@ -173,7 +173,7 @@ function canonicalize(value: unknown, depth: number, budget: { nodes: number }):
 export function recommendationEvidenceContentDigest(value: unknown): string {
   const encoded = canonicalize(value, 0, { nodes: 0 });
   if (Buffer.byteLength(encoded, "utf8") > MAX_CANONICAL_BYTES) throw new TypeError("Evidence is too large to digest.");
-  return `sha256:${createHash("sha256").update(encoded, "utf8").digest("hex")}`;
+  return `sha256:${sha256HexSync(encoded)}`;
 }
 
 function boundedText(value: unknown, max: number, message: string): string {
@@ -326,7 +326,7 @@ export function evaluateRecommendationEvidenceAttestation(
 }
 
 function constantTimeEqual(a: string, b: string): boolean {
-  return a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  return a.length === b.length && timingSafeEqualBytes(new TextEncoder().encode(a), new TextEncoder().encode(b));
 }
 
 export interface RecommendationAttestationEvidenceVerifierOptions {
