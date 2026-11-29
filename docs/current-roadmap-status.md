@@ -207,6 +207,10 @@ A read-only Mastodon public directory and trending tags candidate source now exi
 
 Adds `RecommendationDeviceRecordStore` (a small string store with an atomic compare-and-set), wrappers that build the profile persistence adapter and the candidate event store on it, an export helper and an in-memory store, all exported and additive. A conformance suite and two example backends (files, and `node:sqlite` where Node has it) live in `examples/device-persistence/` and are not published. IndexedDB is planned but not built, and where backends ship (examples, an optional subpath or separate packages) is an open decision. Details and the decision list are in [`device-persistence.md`](device-persistence.md).
 
+### Post Phase 8: injectable crypto provider (unreleased)
+
+Adds `CryptoProvider` with Node and Web Crypto implementations, a guard that makes a misbehaving provider fail closed, and `cryptoProvider` on the HTTP message signature policy. Six modules and the HTTP verifier no longer import `node:crypto`. This does **not** make the root entrypoint browser-ready: 17 Node imports remain, 4 of them `node:crypto` in the synchronous ATProto signature checks and the object integrity proof, and secp256k1 has no Web Crypto implementation. The object integrity proof is the next candidate. See [`crypto-provider.md`](crypto-provider.md) for what was measured and the options.
+
 ## Other important work not to confuse with the candidate/onboarding dependency chain
 
 These remain valuable after or alongside the primary roadmap when dependency-safe:
