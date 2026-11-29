@@ -33,6 +33,22 @@ Mastodon still sends and verifies these. Mastodon's own docs describe their impl
 1. A self-destruct sequence that sends `Delete` activities to every known peer. HTTP signatures are unavailable then because the server no longer hosts the actor. Receivers check the signature against the actor key they cached earlier.
 2. Activities received from a relay. A relay forwards a public activity with its LD signature so subscribers don't have to refetch it from the origin.
 
+### Update after Mastodon 5.0
+
+Re-read on the day of this change. Mastodon's `FEDERATION.md` on `main` says Mastodon 5.0 still accepts and sends `RsaSignature2017` Linked Data Signatures (the table lists "inbound and outbound" for every version from 4.4.0 through 5.0.0). The same table lists top-level FEP-8b32 proofs as inbound only, and the FEP section says Mastodon does not emit any Object Integrity Proof.
+
+The v5.0.0-rc.1 release notes add "forwarding of activities with FEP-8b32 Object Integrity Proofs" (#41856). I read that from the release notes only. I did not read the code, so I don't know which activities are forwarded, whether a forwarded activity keeps its LD signature alongside the proof, or whether Mastodon signs anything itself. Also in rc.1: creator controls for relays (#41636), and relay setup by fediverse handle with bidirectional or broadcast-only modes.
+
+What that changes here:
+
+- Trigger 2 below ("a relay source is added") is more plausible than before, because 5.0 makes relays a first-class, user-visible feature and forwards proofs. Nothing in this repo reads relays today, so the trigger has not fired.
+- Trigger 4 does not fire. Mastodon has not dropped LD signatures.
+- Mastodon 5.0 also verifies `mldsa44-jcs-2024` proofs and `ml-dsa-44` HTTP signatures. Those are not LD signatures and are covered in [`proof-verification.md`](proof-verification.md#post-quantum-ml-dsa-44-not-supported).
+
+The decision stays the same: do not build LD signature verification now. No adapter in this project needs to authenticate relayed or forwarded activities. The effort estimate and the open questions below are unchanged.
+
+Release status: the [Mastodon releases page](https://github.com/mastodon/mastodon/releases) listed `v5.0.0-rc.2` as the newest pre-release, and `https://github.com/mastodon/mastodon/releases/tag/v5.0.0` returned 404 when I checked. So I could confirm the 5.0 release candidates and the 5.0 text in `FEDERATION.md` on `main`, but not a stable 5.0.0 release. Statements about "Mastodon 5.0" in these docs describe `main` and the release candidates.
+
 Fedify [says](https://raw.githubusercontent.com/fedify-dev/fedify/main/docs/manual/send.md) it signs with LD Signatures when the actor has an RSA PKCS#1 v1.5 key, and that (as of the doc's own November 2024 note) the main implementations still rely on LD Signatures for portable activities. It recommends sending both an HTTP signature and an LD signature, and both an object integrity proof and an LD signature for new implementations.
 
 What Mastodon's page does not say: the page's verification steps list "strip type, id, signatureValue" and then verify, and leave out canonicalization. My recollection is that Mastodon's real code canonicalizes with JSON-LD normalization (URDNA2015) before hashing. I did not read the Ruby source this session, so treat that as unverified.
