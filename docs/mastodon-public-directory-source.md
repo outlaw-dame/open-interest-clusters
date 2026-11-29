@@ -22,7 +22,7 @@ If you later add a topic-specific lookup (a hashtag timeline for a tag the user 
 - `authority: "untrusted_hint"`, and the capability list has `returns_untrusted_hints` but not `returns_authority_verified_identity`.
 - Every candidate is `unverified_hint`, with `remote_provider` trust boundary.
 - No signature, HTTP signature, WebFinger or actor fetch is checked. The directory's say-so is all there is.
-- No attestation is issued. If you fetch the account's own actor document and want to record that, use `createRecommendationEvidenceAttestation` yourself with the `https_origin` mechanism. This adapter will not do it for you, because it did not check anything beyond "this instance listed it".
+- No attestation is issued. If you fetch the account's own actor document and want to record that, use `createRecommendationEvidenceAttestation` yourself with the `https_origin` mechanism. This adapter will not do it for you, because it did not check anything beyond "this instance listed it". It also feeds no lifecycle evidence, so there is nothing for an attestation to cover (see [`attestation-adapter-wiring.md`](attestation-adapter-wiring.md)).
 - Candidates carry no interest metadata (`canonicalInterestIds`, `tags` for accounts and `languages` are empty). The directory does not publish them, and the adapter does not guess.
 
 Account candidate ids use the same inputs as the curated account set source (`account`, `activitypub`, actor URI, host), so the same actor found in both gets the same `candidateId`.

@@ -17,7 +17,7 @@ Read [`atproto-label-verification.md`](atproto-label-verification.md) for the la
 | Fetching actor documents and keys for HTTP and object proofs | Not done, on purpose. The caller supplies them. (DID documents for ATProto can be fetched with the resolver above) | see "What you have to supply" |
 | `eddsa-rdfc-2022`, Linked Data Signatures (`RsaSignature2017`), proof sets and chains | Not done. They need RDF canonicalization or a different algorithm | see "Remaining work" |
 | PLC audit log verification, handle and blob verification | Not done | see "Remaining work" |
-| `minimumAttestation` on by default | Not changed. Needs your go-ahead | see "The attestation default" |
+| `minimumAttestation` on by default | Not changed. Left off on purpose, see "The attestation default" | see "The attestation default" |
 
 ## What a verified result means
 
@@ -153,7 +153,7 @@ What is issuable now, by evidence:
 
 `minimumAttestation` is still off by default and this change does not turn it on. `tests/recommendation-attestation-default.test.ts` pins that: a lifecycle with no `evidenceVerifier` accepts events without attestations and reports `unverified`, and it ignores attestations that were passed in. The same file shows the whole path with the policy on, from a signed HTTP request through the verifier and `createRecommendationProofAttestation` to a `verified` lifecycle result.
 
-Turning it on by default makes every call that does not carry attestations fail with `RecommendationEvidenceVerificationError`, so it breaks every v0.4.0 caller that uses the lifecycle. The precondition is that a shipped adapter issues attestations end to end, so a caller who just wires up the adapters gets accepted evidence. That is not true yet, for a reason that is not about the verifiers: the adapters normalize what they read and drop the signature, the headers and the CAR before the event reaches the lifecycle (see the adapter table in `phase7-onboarding-lifecycle.md`). Something has to verify a proof while it still has it and carry the attestation along. The verifiers and the issuer now exist, so that wiring is possible, and it is the next step.
+Turning it on by default makes every call that does not carry attestations fail with `RecommendationEvidenceVerificationError`, so it breaks every v0.4.0 caller that uses the lifecycle. The precondition is that a shipped adapter issues attestations end to end, so a caller who just wires up the adapters gets accepted evidence. That is still not met. One path now does part of it: a curated-set read through `createRecommendationPublicJsonCuratedAccountSetTransport` produces an origin read receipt, and the library derives `https_origin` attestations from it. That covers only the events a set read can show (set deleted, set not discoverable, set sensitive, member revoked or rejected), member consent and curated-set provenance, and it is origin class, not signature. Moved, deleted and lost-verification accounts, disappeared sources, lost provider capabilities and app-generated events have no such path, and the other adapters still drop the signature, the headers and the CAR before the event reaches the lifecycle (see the adapter table in `phase7-onboarding-lifecycle.md`). A default of `signature` would refuse all of it, and a default of `origin` would still refuse most hand-built events. [`attestation-adapter-wiring.md`](attestation-adapter-wiring.md) records the decision to leave the default off and the exact list of what a flip would break. For signature-class evidence, something has to verify a proof while it still has it and carry the attestation along. The verifiers and the issuer exist, so that wiring is possible, and it is the next step.
 
 When that exists, the change is in `src/recommendation/onboarding-lifecycle.ts` where the option is normalized (the `evidenceVerifier` constant around line 460). Today:
 
@@ -161,7 +161,7 @@ When that exists, the change is in `src/recommendation/onboarding-lifecycle.ts` 
 options.evidenceVerifier === undefined ? undefined : normalizeRecommendationEvidenceVerificationOptions(options.evidenceVerifier)
 ```
 
-It becomes a default of `{ minimumAttestation: "signature" }` when the option is absent. A real flip also needs a way to opt out (for example `evidenceVerifier: null`) so that callers who cannot attest are not locked out, a "Breaking changes" entry in the changelog, and the default test above changed on purpose. This needs your decision.
+It becomes a default of `{ minimumAttestation: "signature" }` when the option is absent. A real flip also needs a way to opt out (for example `evidenceVerifier: null`) so that callers who cannot attest are not locked out, a "Breaking changes" entry in the changelog, and the default test above changed on purpose. The decision to leave it off for now is recorded in [`attestation-adapter-wiring.md`](attestation-adapter-wiring.md).
 
 ## Remaining work
 

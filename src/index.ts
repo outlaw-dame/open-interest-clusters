@@ -34,6 +34,7 @@ export * from "./recommendation/candidate-event-store.js";
 export * from "./recommendation/candidate-lifecycle.js";
 export * from "./recommendation/evidence-verifier.js";
 export * from "./recommendation/evidence-attestation.js";
+export * from "./recommendation/app-observed-attestation.js";
 export * from "./recommendation/onboarding-lifecycle.js";
 export {
   RECOMMENDATION_SUBJECT_LOCK_DEFAULT_TIMEOUT_MS,
@@ -49,6 +50,20 @@ export {
 export * from "./recommendation/profile-persistence-transition.js";
 export * from "./recommendation/curated-account-set-candidate-source.js";
 export * from "./recommendation/curated-account-set-change-diff.js";
+export {
+  deriveRecommendationCuratedSetReadAttestations,
+  type RecommendationCuratedSetReadAttestationInput
+} from "./recommendation/curated-set-read-attestation.js";
+export {
+  createRecommendationPublicJsonCuratedAccountSetTransport,
+  type RecommendationPublicJsonCuratedAccountSetTransport,
+  type RecommendationPublicJsonCuratedAccountSetTransportOptions
+} from "./recommendation/curated-account-set-origin-transport.js";
+export {
+  RECOMMENDATION_ORIGIN_READ_RECEIPT_SCHEMA_VERSION,
+  isIssuedRecommendationOriginReadReceipt,
+  type RecommendationOriginReadReceipt
+} from "./recommendation/origin-read-receipt.js";
 export * from "./recommendation/candidate-eligibility.js";
 export * from "./recommendation/protocol-source-contexts.js";
 export * from "./recommendation/protocol-source-normalizers.js";

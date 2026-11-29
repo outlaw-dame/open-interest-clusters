@@ -12,6 +12,13 @@ import {
   createRecommendationCuratedAccountSetMemberCandidateId,
   createRecommendationCuratedAccountSetSourceId
 } from "./curated-account-set-candidate-source.js";
+import { deriveRecommendationCuratedSetReadAttestations } from "./curated-set-read-attestation.js";
+import { recommendationEvidenceContentDigest, type RecommendationEvidenceAttestation } from "./evidence-attestation.js";
+import {
+  isIssuedRecommendationOriginReadReceipt,
+  recommendationNotFoundReadDigest,
+  type RecommendationOriginReadReceipt
+} from "./origin-read-receipt.js";
 import { assertValidRecommendationProfileSubjectId } from "./profile-store-persistence-key.js";
 import { normalizeStrictRfc3339Timestamp } from "./strict-rfc3339.js";
 
@@ -31,6 +38,12 @@ export interface RecommendationCuratedAccountSetChangeInput {
   /** The last snapshot the application saw and accepted. */
   previous: RecommendationCuratedAccountSet;
   fresh: RecommendationCuratedAccountSetFreshRead;
+  /**
+   * The receipt that came with `fresh` from `readFresh`. When given, the report also carries
+   * `attestations` for the events it produced. The receipt has to be one the library issued, for the
+   * same set, with the same outcome and the same content as `fresh`, or the call throws.
+   */
+  freshReceipt?: RecommendationOriginReadReceipt;
 }
 
 export interface RecommendationCuratedAccountSetChangeReport {
@@ -50,6 +63,12 @@ export interface RecommendationCuratedAccountSetChangeReport {
    * `refresh`, and drop them when you rebuild a plan. Sorted and de-duplicated. Empty when the read was unknown.
    */
   noLongerAcceptedCandidateIds: readonly string[];
+  /**
+   * Origin attestations for `events`, derived from the receipt (see
+   * `deriveRecommendationCuratedSetReadAttestations`). Present only when `freshReceipt` was given.
+   * Events the read does not imply are left without one.
+   */
+  attestations?: readonly RecommendationEvidenceAttestation[];
 }
 
 const MEMBER_STATES = new Set<string>(["accepted", "pending", "rejected", "revoked", "unknown"]);
@@ -122,11 +141,19 @@ export function diffRecommendationCuratedAccountSet(
   const report = (
     outcome: "unknown" | "unchanged" | "changed",
     events: readonly RecommendationCandidateLifecycleEvent[],
-    noLongerAcceptedCandidateIds: readonly string[] = []
-  ) => Object.freeze({ subjectId: input.subjectId, setSourceId, outcome, events, noLongerAcceptedCandidateIds: Object.freeze([...noLongerAcceptedCandidateIds]) });
+    noLongerAcceptedCandidateIds: readonly string[] = [],
+    attestations?: readonly RecommendationEvidenceAttestation[]
+  ) => Object.freeze({
+    subjectId: input.subjectId, setSourceId, outcome, events, noLongerAcceptedCandidateIds: Object.freeze([...noLongerAcceptedCandidateIds]),
+    ...(attestations === undefined ? {} : { attestations })
+  });
 
   if (!isRecord(fresh)) throw new TypeError("Invalid curated account set change input.");
-  if (fresh.status === "unknown") return report("unknown", Object.freeze([]));
+  const receipt: unknown = input.freshReceipt;
+  if (fresh.status === "unknown") {
+    if (receipt !== undefined) throw new TypeError("An unknown read cannot carry a receipt.");
+    return report("unknown", Object.freeze([]));
+  }
 
   const events: RecommendationCandidateLifecycleEvent[] = [];
   let noLongerAccepted: string[] = [];
@@ -137,6 +164,7 @@ export function diffRecommendationCuratedAccountSet(
     }
     observedAt = timestamp(fresh.observedAt);
     if (Date.parse(observedAt) < Date.parse(previousAt)) throw new RangeError("Curated account set read is older than the previous snapshot.");
+    if (receipt !== undefined) assertReceiptMatches(receipt, setSourceId, "not_found", () => recommendationNotFoundReadDigest({ provider: previous.provider, setId: previous.id, observedAt }));
     events.push({ kind: "set_deleted", occurredAt: observedAt, setSourceId });
   } else if (fresh.status === "found") {
     const next = checkedSet(fresh.set);
@@ -145,6 +173,7 @@ export function diffRecommendationCuratedAccountSet(
     }
     observedAt = timestamp(next.observedAt);
     if (Date.parse(observedAt) < Date.parse(previousAt)) throw new RangeError("Curated account set read is older than the previous snapshot.");
+    if (receipt !== undefined) assertReceiptMatches(receipt, setSourceId, "found", () => recommendationEvidenceContentDigest(next));
     if (previous.discoverable && !next.discoverable) events.push({ kind: "set_not_discoverable", occurredAt: observedAt, setSourceId });
     if (!previous.sensitive && next.sensitive) events.push({ kind: "set_sensitive", occurredAt: observedAt, setSourceId });
     const members = memberEvents(previous, next, observedAt, setSourceId);
@@ -158,7 +187,19 @@ export function diffRecommendationCuratedAccountSet(
   // the future-dated check can only trip on a malformed timestamp.
   const normalized = normalizeRecommendationCandidateLifecycleEvents(events, { now: observedAt });
   const ids = [...new Set(noLongerAccepted)].sort();
-  return report(normalized.length === 0 && ids.length === 0 ? "unchanged" : "changed", normalized, ids);
+  const attestations = receipt === undefined
+    ? undefined
+    : deriveRecommendationCuratedSetReadAttestations({ receipt: receipt as RecommendationOriginReadReceipt, subjectId: input.subjectId, events: normalized, now: observedAt });
+  return report(normalized.length === 0 && ids.length === 0 ? "unchanged" : "changed", normalized, ids, attestations);
+}
+
+// A receipt vouches for one read. It has to be the library's own, for this set, with the same outcome
+// and the same content as the fresh read the caller handed in, so a different read cannot be swapped in.
+function assertReceiptMatches(receipt: unknown, setSourceId: string, outcome: "found" | "not_found", freshDigest: () => string): void {
+  if (!isIssuedRecommendationOriginReadReceipt(receipt)) throw new TypeError("The receipt was not issued by this library.");
+  if (receipt.setSourceId !== setSourceId) throw new TypeError("The receipt is for a different curated account set.");
+  if (receipt.outcome !== outcome) throw new TypeError("The receipt does not match the fresh read.");
+  if (receipt.contentDigest !== freshDigest()) throw new TypeError("The receipt does not match the fresh read.");
 }
 
 function memberEvents(

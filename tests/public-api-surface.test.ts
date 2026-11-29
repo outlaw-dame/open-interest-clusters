@@ -53,15 +53,15 @@ type _PlanAssessmentKeys = Assert<Equal<keyof RecommendationCandidatePlanAssessm
   "schemaVersion" | "state" | "usable" | "executable" | "requiresRevalidation" | "assessedAt" |
   "reasons" | "affectedMemberCandidateIds" | "unaffectedMemberCandidateIds">>;
 type _PlanAssessmentWithEvidenceKeys = Assert<Equal<keyof RecommendationCandidatePlanAssessmentWithEvidence,
-  keyof RecommendationCandidatePlanAssessment | "evidenceVerification" | "verifierId" | "verifiedKinds" | "storedEventsNotChecked">>;
+  keyof RecommendationCandidatePlanAssessment | "evidenceVerification" | "verifierId" | "verifiedKinds" | "storedEventsNotChecked" | "appObservedItems">>;
 type _ReportResultKeys = Assert<Equal<keyof RecommendationOnboardingCandidateReportResult,
   "subjectId" | "acceptedEventCount" | "excludedCandidateIds" | "propagation">>;
 type _ReportResultWithEvidenceKeys = Assert<Equal<keyof RecommendationOnboardingCandidateReportResultWithEvidence,
-  keyof RecommendationOnboardingCandidateReportResult | "evidenceVerification" | "verifierId" | "verifiedKinds" | "storedEventsNotChecked">>;
+  keyof RecommendationOnboardingCandidateReportResult | "evidenceVerification" | "verifierId" | "verifiedKinds" | "storedEventsNotChecked" | "appObservedItems">>;
 type _RefreshResultKeys = Assert<Equal<keyof RecommendationOnboardingRefreshResult,
   "result" | "excludedCandidateIds" | "propagation">>;
 type _RefreshResultWithSetExclusionsKeys = Assert<Equal<keyof RecommendationOnboardingRefreshResultWithSetExclusions,
-  keyof RecommendationOnboardingRefreshResult | "excludedSetSourceIds" | "evidenceVerification" | "verifierId" | "verifiedKinds" | "storedEventsNotChecked">>;
+  keyof RecommendationOnboardingRefreshResult | "excludedSetSourceIds" | "evidenceVerification" | "verifierId" | "verifiedKinds" | "storedEventsNotChecked" | "appObservedItems">>;
 // The extended types must stay assignable to the base types, or the factories would break old consumers.
 type _LifecycleExtends = Assert<RecommendationOnboardingLifecycleWithCandidateEvents extends RecommendationOnboardingLifecycle ? true : false>;
 type _AssessmentExtends = Assert<RecommendationCandidatePlanAssessmentWithEvidence extends RecommendationCandidatePlanAssessment ? true : false>;

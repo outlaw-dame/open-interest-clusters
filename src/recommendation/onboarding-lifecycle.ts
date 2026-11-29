@@ -184,6 +184,12 @@ export interface RecommendationOnboardingRefreshResultWithSetExclusions extends 
   verifierId?: string;
   verifiedKinds?: RecommendationEvidenceVerification["verifiedKinds"];
   storedEventsNotChecked?: number;
+  /**
+   * Items accepted only on `app_observed` attestations. Left out when none. They are not counted as verified.
+   * One app-observed item next to origin-attested items of the same kind makes that kind `partial` with no
+   * `verifiedKinds` entry, so the origin-attested items do not show up as verified either. That is deliberate.
+   */
+  appObservedItems?: number;
 }
 
 export interface RecommendationOnboardingLifecycleOptions {

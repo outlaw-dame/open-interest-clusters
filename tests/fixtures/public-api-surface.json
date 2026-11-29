@@ -71,6 +71,7 @@
     "RECOMMENDATION_ACTIVITYPUB_NORMALIZED_OBJECT_TYPES",
     "RECOMMENDATION_ACTIVITYPUB_NORMALIZED_UNDO_TYPES",
     "RECOMMENDATION_ACTIVITYPUB_VISIBILITIES",
+    "RECOMMENDATION_APP_OBSERVED_ATTESTATION_REFUSALS",
     "RECOMMENDATION_ATPROTO_DID_RESOLUTION_FAILURES",
     "RECOMMENDATION_ATPROTO_FIREHOSE_FAILURES",
     "RECOMMENDATION_ATPROTO_LABEL_ATTESTATION_REFUSALS",
@@ -160,6 +161,7 @@
     "RECOMMENDATION_ONBOARDING_PROFILE_SEED_SCHEMA_VERSION",
     "RECOMMENDATION_ONBOARDING_SELECTION_SCHEMA_VERSION",
     "RECOMMENDATION_ONBOARDING_WITHDRAWAL_REASONS",
+    "RECOMMENDATION_ORIGIN_READ_RECEIPT_SCHEMA_VERSION",
     "RECOMMENDATION_PREFERENCE_STORAGE_TARGETS",
     "RECOMMENDATION_PROFILE_FEATURE_SUPPORT_STATES",
     "RECOMMENDATION_PROFILE_PERSISTENCE_STORAGE_TARGETS",
@@ -305,6 +307,7 @@
     "createRecommendationActivityPodsProfilePersistenceAdapterWithManifest",
     "createRecommendationActivityPodsPublicOutboxSourceAdapter",
     "createRecommendationActivityPubPublicOutboxSourceAdapter",
+    "createRecommendationAppObservedAttestation",
     "createRecommendationAtprotoBlocksClient",
     "createRecommendationAtprotoDidResolver",
     "createRecommendationAtprotoLabelAttestation",
@@ -361,6 +364,7 @@
     "createRecommendationProfileStoreRecord",
     "createRecommendationProfileSubjectKey",
     "createRecommendationProofAttestation",
+    "createRecommendationPublicJsonCuratedAccountSetTransport",
     "createRecommendationStructuredExplanation",
     "createServerAnnStack",
     "decayBanditState",
@@ -368,6 +372,7 @@
     "dedupeNormalized",
     "deleteRecommendationProfileStoreRecord",
     "deleteRecommendationProfileStoreRecordSafely",
+    "deriveRecommendationCuratedSetReadAttestations",
     "deriveRecommendationInterestSignals",
     "deriveRecommendationInterestSignalsFromLabelerEvaluations",
     "deriveRecommendationMastodonModerationSuggestions",
@@ -430,6 +435,7 @@
     "invalidateRecommendationEmbeddingRecord",
     "isCanonicalRecommendationEvent",
     "isIssuedRecommendationEvidenceAttestation",
+    "isIssuedRecommendationOriginReadReceipt",
     "isRecommendationAtprotoLabelExpired",
     "isRecommendationAtprotoLabelTimestamp",
     "isRecommendationCandidateSourceAdapter",
@@ -691,6 +697,10 @@
       "mutuals_only",
       "local_only",
       "unknown"
+    ],
+    "RECOMMENDATION_APP_OBSERVED_ATTESTATION_REFUSALS": [
+      "invalid_event",
+      "invalid_attestation_input"
     ],
     "RECOMMENDATION_ATPROTO_DID_RESOLUTION_FAILURES": [
       "invalid_did",
@@ -1081,7 +1091,8 @@
       "authenticated_fetch",
       "protocol_signature",
       "application_signature",
-      "atproto_label_signature"
+      "atproto_label_signature",
+      "app_observed"
     ],
     "RECOMMENDATION_EVIDENCE_KINDS": [
       "lifecycle_event",
