@@ -3,10 +3,7 @@ import { hasUnsafeControlCharacter } from "./control-characters.js";
 import type { RecommendationProtocolSourceReadAuthorization } from "./protocol-source-adapters.js";
 import { normalizeRecommendationSourceAdapterReadRequest } from "./source-adapter.js";
 import type { RecommendationCuratedAccountSetFreshRead } from "./curated-account-set-change-diff.js";
-import {
-  isRecommendationOriginBoundCuratedAccountSetTransport,
-  recommendationOriginBoundTransportClock
-} from "./curated-account-set-origin-transport.js";
+import { recommendationOriginBoundTransportClock } from "./curated-account-set-origin-transport.js";
 import { mintRecommendationOriginReadReceipt, type RecommendationOriginReadReceipt } from "./origin-read-receipt.js";
 import { PublicJsonFetchError } from "../fetch/public-json-fetcher.js";
 
@@ -327,20 +324,19 @@ function makeClient(
   return Object.freeze({
     read: load,
     async readFresh(input: RecommendationCuratedAccountSetReadInput) {
-      // Checked on every call: the registry answer for this exact transport object.
-      const originBound = isRecommendationOriginBoundCuratedAccountSetTransport(transport);
+      // The registry answer for this exact transport object. Only the shipped transport has a clock here.
+      const clock = recommendationOriginBoundTransportClock(transport);
       let set: RecommendationCuratedAccountSet;
       try {
         set = await load(input);
       } catch (error) {
-        const clock = recommendationOriginBoundTransportClock(transport);
-        if (!originBound || clock === undefined || !isGone(error)) throw error;
+        if (clock === undefined || !isGone(error)) throw error;
         const read = { status: "not_found" as const, provider: identity.provider, setId: identity.setId, observedAt: clock() };
         const receipt = mintRecommendationOriginReadReceipt({ origin: url.origin, verifiedAt: read.observedAt, verifierId: RECEIPT_VERIFIER_ID, read });
         return Object.freeze({ fresh: Object.freeze(read), receipt });
       }
       const fresh = Object.freeze({ status: "found" as const, set });
-      if (!originBound) return Object.freeze({ fresh });
+      if (clock === undefined) return Object.freeze({ fresh });
       const receipt = mintRecommendationOriginReadReceipt({
         origin: url.origin, verifiedAt: set.observedAt, verifierId: RECEIPT_VERIFIER_ID, read: fresh
       });

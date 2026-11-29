@@ -27,12 +27,7 @@ export interface RecommendationPublicJsonCuratedAccountSetTransport extends Reco
 // so a read through it never gets a receipt.
 const ORIGIN_BOUND = new WeakMap<object, () => string>();
 
-/** Internal. True only for transports built by `createRecommendationPublicJsonCuratedAccountSetTransport`. */
-export function isRecommendationOriginBoundCuratedAccountSetTransport(value: unknown): boolean {
-  return value !== null && typeof value === "object" && ORIGIN_BOUND.has(value);
-}
-
-/** Internal. The transport's clock as an RFC 3339 string, or undefined when the transport is not origin bound. */
+/** Internal. The transport's clock as an RFC 3339 string, or undefined when the transport is not origin bound. Only the shipped transport is in the registry. */
 export function recommendationOriginBoundTransportClock(value: unknown): (() => string) | undefined {
   return value !== null && typeof value === "object" ? ORIGIN_BOUND.get(value) : undefined;
 }
