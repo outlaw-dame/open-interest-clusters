@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import {
@@ -20,6 +20,7 @@ import {
   verifyRecommendationAtprotoRepoRecordProof,
   type RecommendationAtprotoRepoProofInput
 } from "../src/recommendation/atproto-repo-proof.js";
+import { COLLECTION, DID, blk, buildTree, car, commit, keyWithHeight, multikeyOf, rawBlk, signer, tid, varint, withKey, type Blk, type Signer } from "./helpers/atproto-synthetic-repo.js";
 
 // Published and real inputs:
 // - atproto-interop-mst-key-heights.json and atproto-interop-data-model-fixtures.json are copied
@@ -217,148 +218,7 @@ test("CIDs are read only in the one shape ATProto uses", () => {
 });
 
 // --- Synthetic repos --------------------------------------------------------------------------------
-
-const BASE32_SORT = "234567abcdefghijklmnopqrstuvwxyz";
-const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
-function base58(bytes: Uint8Array): string {
-  let value = BigInt(`0x${Buffer.from(bytes).toString("hex") || "0"}`);
-  let out = "";
-  while (value > 0n) {
-    out = ALPHABET[Number(value % 58n)] + out;
-    value /= 58n;
-  }
-  for (const byte of bytes) {
-    if (byte !== 0) break;
-    out = `1${out}`;
-  }
-  return out;
-}
-
-const ORDERS = {
-  secp256k1: 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n,
-  p256: 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
-} as const;
-
-function multikeyOf(publicKey: KeyObject, curve: "secp256k1" | "p256"): string {
-  const jwk = publicKey.export({ format: "jwk" }) as { x: string; y: string };
-  const x = Buffer.from(jwk.x, "base64url");
-  const y = Buffer.from(jwk.y, "base64url");
-  const point = Buffer.concat([Buffer.from([(y[y.length - 1] as number) & 1 ? 0x03 : 0x02]), x]);
-  const prefix = curve === "secp256k1" ? [0xe7, 0x01] : [0x80, 0x24];
-  return `z${base58(Buffer.concat([Buffer.from(prefix), point]))}`;
-}
-
-function withKey(did: string, multibase: string) {
-  return { id: did, verificationMethod: [{ id: `${did}#atproto`, type: "Multikey", controller: did, publicKeyMultibase: multibase }] };
-}
-
-function lowS(privateKey: KeyObject, data: Uint8Array, curve: "secp256k1" | "p256", wantHigh = false): Uint8Array {
-  const raw = sign("sha256", data, { key: privateKey, dsaEncoding: "ieee-p1363" });
-  const n = ORDERS[curve];
-  const s = BigInt(`0x${raw.subarray(32).toString("hex")}`);
-  const flip = wantHigh ? s <= n / 2n : s > n / 2n;
-  if (!flip) return new Uint8Array(raw);
-  return new Uint8Array(Buffer.concat([raw.subarray(0, 32), Buffer.from((n - s).toString(16).padStart(64, "0"), "hex")]));
-}
-
-function tid(ms: number): string {
-  let value = (BigInt(ms) * 1000n) << 10n;
-  let out = "";
-  for (let i = 0; i < 13; i += 1) {
-    out = BASE32_SORT[Number(value & 31n)] + out;
-    value >>= 5n;
-  }
-  return out;
-}
-
-const DID = "did:plc:syntheticrepoaccount0000";
-const COLLECTION = "app.example.thing";
-
-function varint(n: number): number[] {
-  const out: number[] = [];
-  let v = n;
-  while (v >= 0x80) { out.push((v & 0x7f) | 0x80); v = Math.floor(v / 128); }
-  out.push(v);
-  return out;
-}
-
-interface Blk { cid: RepoCid; data: Uint8Array }
-function blk(value: DagCborValue): Blk {
-  const data = encodeDagCbor(value);
-  return { cid: sha256Cid(data, CODEC_DAG_CBOR), data };
-}
-function rawBlk(data: Uint8Array): Blk {
-  return { cid: sha256Cid(data, CODEC_DAG_CBOR), data };
-}
-function car(root: RepoCid, blocks: Blk[], roots: RepoCid[] = [root]): Uint8Array {
-  const header = encodeDagCbor({ roots, version: 1 });
-  const parts: number[] = [...varint(header.length), ...header];
-  for (const b of blocks) parts.push(...varint(36 + b.data.length), ...b.cid.bytes, ...b.data);
-  return Uint8Array.from(parts);
-}
-
-/** A rkey of the given MST height, searched deterministically. */
-function keyWithHeight(height: number, after: string, before: string): string {
-  for (let i = 0; i < 100_000; i += 1) {
-    const rkey = `k${i.toString(36).padStart(5, "0")}`;
-    if (rkey > after && rkey < before && atprotoMstKeyHeight(`${COLLECTION}/${rkey}`) === height) return rkey;
-  }
-  throw new Error("no key found");
-}
-
-interface Tree {
-  keys: { low: string; mid: string; high1: string; high2: string };
-  records: Map<string, Blk>;
-  blocks: Blk[];
-  root: Blk;
-  leafLeft: Blk;
-  leafRight: Blk;
-}
-
-function commonPrefix(a: Uint8Array, b: Uint8Array): number {
-  let i = 0;
-  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
-  return i;
-}
-
-/** Layer 1 root holding `mid`, with a layer 0 node on each side. */
-function buildTree(): Tree {
-  const mid = keyWithHeight(1, "k00000", "kzzzzz");
-  const low = keyWithHeight(0, "k00000", mid);
-  const high1 = keyWithHeight(0, mid, "kzzzzz");
-  const high2 = keyWithHeight(0, high1, "kzzzzz");
-  const records = new Map<string, Blk>();
-  for (const rkey of [low, mid, high1, high2]) records.set(rkey, blk({ $type: COLLECTION, rkey, n: records.size }));
-  const full = (rkey: string) => new TextEncoder().encode(`${COLLECTION}/${rkey}`);
-  const leafLeft = blk({ l: null, e: [{ k: full(low), p: 0, t: null, v: (records.get(low) as Blk).cid }] });
-  const shared = commonPrefix(full(high1), full(high2));
-  const leafRight = blk({
-    l: null,
-    e: [
-      { k: full(high1), p: 0, t: null, v: (records.get(high1) as Blk).cid },
-      { k: full(high2).subarray(shared), p: shared, t: null, v: (records.get(high2) as Blk).cid }
-    ]
-  });
-  const root = blk({ l: leafLeft.cid, e: [{ k: full(mid), p: 0, t: leafRight.cid, v: (records.get(mid) as Blk).cid }] });
-  return { keys: { low, mid, high1, high2 }, records, blocks: [root, leafLeft, leafRight, ...records.values()], root, leafLeft, leafRight };
-}
-
-interface Signer { privateKey: KeyObject; didDocument: unknown; curve: "secp256k1" | "p256" }
-function signer(curve: "secp256k1" | "p256" = "secp256k1"): Signer {
-  const pair = generateKeyPairSync("ec", { namedCurve: curve === "secp256k1" ? "secp256k1" : "prime256v1" });
-  return { privateKey: pair.privateKey, didDocument: withKey(DID, multikeyOf(pair.publicKey, curve)), curve };
-}
-
-function commit(s: Signer, dataCid: RepoCid, overrides: Record<string, DagCborValue | undefined> = {}, sigOptions: { high?: boolean; sigBytes?: Uint8Array } = {}): Blk {
-  const unsigned: Record<string, DagCborValue> = { did: DID, version: 3, data: dataCid, rev: tid(Date.parse("2026-11-01T00:00:00Z")), prev: null };
-  for (const [k, v] of Object.entries(overrides)) {
-    if (v === undefined) delete unsigned[k];
-    else unsigned[k] = v;
-  }
-  const sig = sigOptions.sigBytes ?? lowS(s.privateKey, encodeDagCbor(unsigned), s.curve, sigOptions.high === true);
-  return blk({ ...unsigned, sig });
-}
+// The builders live in tests/helpers/atproto-synthetic-repo.ts, shared with the whole repo tests.
 
 function syntheticInput(s: Signer, bytes: Uint8Array, rkey: string, overrides: Partial<RecommendationAtprotoRepoProofInput> = {}): RecommendationAtprotoRepoProofInput {
   return { car: bytes, did: DID, collection: COLLECTION, rkey, didDocument: s.didDocument, now: NOW, ...overrides };
@@ -651,6 +511,31 @@ test("synthetic repo: a record map with a $link or $bytes key cannot pass for a 
   assert.equal(reasonOf(run({ list: [{ deep: { $link: "x", other: 1 } }] })), "malformed_record");
   assert.equal(reasonOf(run({ ref: { $link: target } })), "malformed_record");
   assert.equal(run({ $type: COLLECTION, link: "plain", bytes: "plain" }).verified, true);
+});
+
+test("input fields are read once, so a getter cannot make the checked values differ from the used ones", () => {
+  const reads: Record<string, number> = {};
+  const flipping = (name: string, first: unknown, later: unknown) => ({
+    get [name]() { reads[name] = (reads[name] ?? 0) + 1; return reads[name] === 1 ? first : later; }
+  });
+  const base = realInput("present");
+  // did: valid on the first read, something else after. The DID document and commit belong to the first one.
+  const didInput = Object.defineProperties({ ...base }, Object.getOwnPropertyDescriptors(flipping("did", base.did, "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"))) as RecommendationAtprotoRepoProofInput;
+  const didResult = verifyRecommendationAtprotoRepoRecordProof(didInput);
+  assert.equal(didResult.verified, true);
+  if (didResult.verified) assert.equal(didResult.did, base.did);
+  assert.equal(reads.did, 1);
+  // maxCommitAgeMs: a sane limit on the first read, a huge one later. The first one has to decide.
+  const s = signer();
+  const tree = buildTree();
+  const c = commit(s, tree.root.cid, { rev: tid(Date.parse("2020-01-01T00:00:00Z")) });
+  const ageInput = Object.defineProperties({ ...syntheticInput(s, car(c.cid, [c, ...tree.blocks]), tree.keys.mid) }, Object.getOwnPropertyDescriptors(flipping("maxCommitAgeMs", 3_600_000, Number.MAX_SAFE_INTEGER))) as RecommendationAtprotoRepoProofInput;
+  assert.equal(reasonOf(verifyRecommendationAtprotoRepoRecordProof(ageInput)), "stale_commit");
+  assert.equal(reads.maxCommitAgeMs, 1);
+  // car: the first read is the real CAR, later reads are junk.
+  const carInput = Object.defineProperties({ ...base }, Object.getOwnPropertyDescriptors(flipping("car", base.car, new Uint8Array(4)))) as RecommendationAtprotoRepoProofInput;
+  assert.equal(verifyRecommendationAtprotoRepoRecordProof(carInput).verified, true);
+  assert.equal(reads.car, 1);
 });
 
 test("maxCommitAgeMs refuses an old commit, and leaves repos alone when it is not set", () => {

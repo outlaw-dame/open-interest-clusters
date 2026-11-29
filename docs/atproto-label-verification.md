@@ -61,7 +61,7 @@ Run with `pnpm test`.
 
 ## Not covered
 
-- Whole-repo, firehose and DID document verification. A single record proof from a `getRecord` CAR, ActivityPub HTTP signatures and `eddsa-jcs-2022` object proofs are covered separately in [`proof-verification.md`](proof-verification.md). Linked Data Signatures and RDF canonicalization based suites are not.
+- Whole-repo, firehose and DID document verification are covered in [`atproto-repo-verification.md`](atproto-repo-verification.md), not here. A single record proof from a `getRecord` CAR, ActivityPub HTTP signatures and `eddsa-jcs-2022` object proofs are covered separately in [`proof-verification.md`](proof-verification.md). Linked Data Signatures and RDF canonicalization based suites are not.
 - The label clients (`createRecommendationAtprotoQueryLabelsClient` and the subscribe client) do not issue attestations. Nothing maps a label to a lifecycle event, so there is no lifecycle evidence for an attestation to cover. An application that does that mapping can use `createRecommendationAtprotoLabelAttestation` itself. See [`attestation-adapter-wiring.md`](attestation-adapter-wiring.md).
 - Mastodon Collection REST reads stay origin attestations only. They are not signed and cannot satisfy a `signature` requirement.
 - Fetching and caching DID documents.
