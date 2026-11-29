@@ -11,8 +11,9 @@ import { isRegisteredVerifiedProofResult, verifiedProofMaterialDigest } from "./
 // and verifyRecommendationAtprotoRepoRecordProof returned with `verified: true` in this process. An
 // object that merely looks like one, a failed result, or an origin-only fetch is refused, so nothing
 // here can produce a signature-class attestation without a proof that actually checked out. The
-// attestation's content digest is the digest of the material the verifier checked, kept privately at
-// verification time, so an attestation cannot cover content the proof did not. The mechanism is
+// attestation's content digest is the digest of material the verifier snapshotted at verification time
+// (a copy of the body, the frozen document, or the frozen record and coordinates), never of anything the
+// caller still holds, so later changes to the caller's buffers or input objects do not reach it. The mechanism is
 // `protocol_signature` and the authority `protocol_native`, as for label attestations.
 // See docs/proof-verification.md.
 
@@ -98,7 +99,8 @@ export function createRecommendationProofAttestation(input: RecommendationProofA
       return refuse("not_a_verified_proof");
   }
 
-  // Too large to digest at verification time: the result is real but cannot back an attestation.
+  // The digest is worked out on first use. A body that is not JSON, or material too large to digest, means
+  // the result is real but cannot back an attestation.
   const contentDigest = verifiedProofMaterialDigest(proof);
   if (contentDigest === undefined) return refuse("invalid_attestation_input");
   if (input.evidence !== undefined) {

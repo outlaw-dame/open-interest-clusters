@@ -537,6 +537,11 @@ test("synthetic repo: a tree that breaks MST rules is refused", () => {
   // Prefix longer than the previous key, a first entry that claims a prefix, and a nonzero prefix with no entry before it.
   const longPrefix = blk({ l: null, e: [{ k: enc(high1), p: 0, t: null, v: rec(high1) }, { k: new Uint8Array([1]), p: 500, t: null, v: rec(high2) }] });
   assert.equal(reasonOf(run([], longPrefix, high1)), "malformed_tree");
+  // One byte past the previous key. The prefix check refuses it first. If that check were gone the gap
+  // would be a zero byte and the key pattern check in walkTree would still refuse it, so this pins the
+  // outcome (malformed_tree) rather than that one line.
+  const justPastPrefix = blk({ l: null, e: [{ k: enc(high1), p: 0, t: null, v: rec(high1) }, { k: new Uint8Array([0x61]), p: enc(high1).length + 1, t: null, v: rec(high2) }] });
+  assert.equal(reasonOf(run([], justPastPrefix, high1)), "malformed_tree");
   const firstPrefix = blk({ l: null, e: [{ k: enc(high1).subarray(3), p: 3, t: null, v: rec(high1) }] });
   assert.equal(reasonOf(run([], firstPrefix, high1)), "malformed_tree");
   // Negative prefix, non-bytes key, non-CID value, non-CID subtree, extra and missing fields, entries not an array.
