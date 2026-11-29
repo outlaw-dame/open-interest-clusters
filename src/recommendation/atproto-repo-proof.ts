@@ -304,9 +304,12 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
   try {
     if (input === null || typeof input !== "object") refuse("invalid_input");
     if (!(input.car instanceof Uint8Array)) refuse("invalid_input");
-    if (typeof input.did !== "string" || input.did.length > 2_048 || !DID_PATTERN.test(input.did)) refuse("invalid_input");
-    if (typeof input.collection !== "string" || input.collection.length > 317 || !NSID_PATTERN.test(input.collection)) refuse("invalid_input");
-    if (typeof input.rkey !== "string" || !RKEY_PATTERN.test(input.rkey) || input.rkey === "." || input.rkey === "..") refuse("invalid_input");
+    // Read each coordinate once. Everything below, and the result, uses these copies, so a getter or a
+    // later write to `input` cannot make the checked values differ from the ones reported or attested.
+    const { did, collection, rkey } = input;
+    if (typeof did !== "string" || did.length > 2_048 || !DID_PATTERN.test(did)) refuse("invalid_input");
+    if (typeof collection !== "string" || collection.length > 317 || !NSID_PATTERN.test(collection)) refuse("invalid_input");
+    if (typeof rkey !== "string" || !RKEY_PATTERN.test(rkey) || rkey === "." || rkey === "..") refuse("invalid_input");
     let nowIso: string;
     try {
       nowIso = normalizeStrictRfc3339Timestamp(input.now, "Invalid clock.");
@@ -325,11 +328,11 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
     }
     const commitBlock = car.blocks.get(car.root.toString());
     if (commitBlock === undefined) refuse("commit_missing");
-    const { data, rev, sig, unsigned } = validateCommit(decodeBlock(commitBlock as Uint8Array, "malformed_commit"), input.did);
+    const { data, rev, sig, unsigned } = validateCommit(decodeBlock(commitBlock as Uint8Array, "malformed_commit"), did);
 
     let imported;
     try {
-      imported = importAtprotoMultikey(findDidDocumentMultikey(input.didDocument, input.did, "#atproto"));
+      imported = importAtprotoMultikey(findDidDocumentMultikey(input.didDocument, did, "#atproto"));
     } catch (error) {
       return refuseResult(error instanceof MultikeyError ? error.reason : "malformed_key");
     }
@@ -349,7 +352,7 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
     if (revMs > nowMs + MAX_FUTURE_COMMIT_MS) refuse("future_commit");
     if (input.maxCommitAgeMs !== undefined && nowMs - revMs > input.maxCommitAgeMs) refuse("stale_commit");
 
-    const target = `${input.collection}/${input.rkey}`;
+    const target = `${collection}/${rkey}`;
     const found = walkTree(data, target, car.blocks);
 
     let record: unknown;
@@ -364,20 +367,24 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
     }
 
     const recordCid = found === null ? undefined : found.toString();
+    const commitCid = car.root.toString();
+    // The attested material is made now from the strings and the frozen record captured above. It holds
+    // nothing from `input`, so the CAR bytes and DID document are not kept alive by the result.
+    const material = Object.freeze({ did, collection, rkey, commitCid, recordCid, record });
     return registerVerifiedProofResult(Object.freeze({
       verified: true as const,
       proofType: "atproto_repo_record" as const,
-      did: input.did,
-      collection: input.collection,
-      rkey: input.rkey,
-      commitCid: car.root.toString(),
+      did,
+      collection,
+      rkey,
+      commitCid,
       rev,
       revTime: new Date(revMs).toISOString(),
       keyType: imported.curve.name,
       status: found === null ? ("absent" as const) : ("present" as const),
       ...(recordCid === undefined ? {} : { recordCid, record }),
       verifiedAt: nowIso
-    }), () => ({ did: input.did, collection: input.collection, rkey: input.rkey, commitCid: car.root.toString(), recordCid, record }));
+    }), () => material);
   } catch (error) {
     return refuseResult(error instanceof Refusal ? error.reason : "invalid_input");
   }

@@ -7,8 +7,13 @@ import { recommendationEvidenceContentDigest } from "./evidence-attestation.js";
 // Each entry also keeps a way to get at the content the verifier actually checked (the signed
 // document, the body whose digest the signature covered, or the record and commit). It never appears on
 // the result, so it cannot be copied onto a different object, and the attestation issuer refuses any
-// evidence that does not digest to the same value. The content is read lazily, because most verified
-// results are never attested.
+// evidence that does not digest to the same value. The digest is worked out lazily, because most
+// verified results are never attested.
+//
+// Rule for callers: a `material` function may only return or read a private snapshot taken at
+// verification time (a copied Uint8Array, a deep-frozen value, or primitives). It must not touch the
+// caller's input, message or policy objects, which the caller can still change. The snapshot lives as
+// long as the result does (the map is weak), so it is bounded by the verifier's own input limits.
 
 export type RecommendationVerifiedProofType =
   | "http_message_signature"

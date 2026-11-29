@@ -257,7 +257,9 @@ function normalizeMessage(message: unknown): NormalizedMessage {
   let body: Uint8Array | undefined;
   if (m.body !== undefined) {
     if (!(m.body instanceof Uint8Array) || m.body.length > MAX_BODY_BYTES) refuse("invalid_input");
-    body = m.body;
+    // Copy now. The digest check and the attestation both work from these bytes, so the caller reusing
+    // or overwriting its buffer later (a pooled read buffer, say) cannot change what was verified.
+    body = new Uint8Array(m.body);
   }
   if (m.kind === "response") {
     if (typeof m.status !== "number" || !Number.isInteger(m.status) || m.status < 100 || m.status > 599) refuse("invalid_input");
@@ -568,8 +570,8 @@ function epochSeconds(value: number | string): number {
 function checkFreshness(policy: NormalizedPolicy, createdSec: number | undefined, expiresSec: number | undefined, fallbackMs: number | undefined): void {
   const createdMs = createdSec === undefined ? fallbackMs : createdSec * 1000;
   if (createdMs === undefined) refuse("missing_created");
-  // Belt and braces: a value that is not a finite number must never fall through the comparisons below.
-  if (!Number.isFinite(createdMs) || (expiresSec !== undefined && !Number.isFinite(expiresSec))) refuse("malformed_signature");
+  // createdSec, expiresSec and fallbackMs are all finite safe integers by now (epochSeconds, or a date
+  // that was checked with Number.isFinite), so the comparisons below cannot see a NaN.
   if ((createdMs as number) > policy.nowMs + policy.skewMs) refuse("future_created");
   if (policy.nowMs - (createdMs as number) > policy.maxAgeMs + policy.skewMs) refuse("expired");
   if (expiresSec !== undefined && expiresSec * 1000 <= policy.nowMs - policy.skewMs) refuse("expired");
@@ -869,6 +871,8 @@ export async function verifyRecommendationHttpMessageSignature(
       verifiedAt: p.nowIso
     });
     // What an attestation can later vouch for is the body that matched the covered digest, read as JSON.
+    // `m.body` is the private copy made in normalizeMessage, the same bytes that were hashed above. It is
+    // kept (up to 8 MiB) for as long as the result is reachable, and only parsed if someone attests.
     const checkedBody = candidate.bodySha256 === undefined ? undefined : m.body;
     return registerVerifiedProofResult(result, () => {
       if (checkedBody === undefined) throw new TypeError("No body was bound.");

@@ -280,3 +280,178 @@ test("bad attestation inputs are refused without throwing", async () => {
     assert.deepEqual(createRecommendationProofAttestation(input(proof, override)), { issued: false, reason: "invalid_attestation_input" }, JSON.stringify(override));
   }
 });
+
+// --- Changing caller-owned data after verification ----------------------------------------------
+// The attestation has to describe what the verifier checked. Each case below changes something the
+// caller still holds once verification is over, then asks for an attestation.
+
+const attest = (proof: unknown, extra: Record<string, unknown> = {}) =>
+  createRecommendationProofAttestation({ proof, subjectId: SUBJECT, sourceIds: ["s"], kind: "lifecycle_event", claim: "c", verifierId: "v", ...extra } as never);
+
+test("overwriting the request body buffer after verification does not change what is attested", async () => {
+  const text = JSON.stringify({ a: "AAAA" });
+  const body = new TextEncoder().encode(text);
+  const digestHeader = `sha-256=:${createHash("sha256").update(body).digest("base64")}:`;
+  const params = `("@method" "@authority" "content-digest");created=${CREATED};keyid="k1"`;
+  const base = [`"@method": POST`, `"@authority": example.com`, `"content-digest": ${digestHeader}`, `"@signature-params": ${params}`].join("\n");
+  const signature = sign(null, Buffer.from(base), keys.privateKey).toString("base64");
+  const message: RecommendationHttpSignatureMessage = {
+    kind: "request", method: "POST", url: "https://example.com/inbox",
+    headers: [["Host", "example.com"], ["Content-Digest", digestHeader], ["Signature-Input", `s=${params}`], ["Signature", `s=:${signature}:`]],
+    body
+  };
+  const proof = await verifyRecommendationHttpMessageSignature(message, httpPolicy());
+  assert.equal(proof.verified, true);
+
+  const verifiedDigest = recommendationEvidenceContentDigest({ a: "AAAA" });
+  const swapped = { a: "BBBB" };
+  body.set(new TextEncoder().encode(JSON.stringify(swapped)));
+  const issued = attest(proof);
+  assert.equal(issued.issued && issued.attestation.contentDigest, verifiedDigest);
+  // The swapped document is not accepted as evidence, and the original still is.
+  assert.deepEqual(attest(proof, { evidence: swapped }), { issued: false, reason: "evidence_mismatch" });
+  assert.equal(attest(proof, { evidence: { a: "AAAA" } }).issued, true);
+  // A buffer that is zeroed or emptied changes nothing either.
+  body.fill(0);
+  assert.equal((attest(proof) as { attestation: { contentDigest: string } }).attestation.contentDigest, verifiedDigest);
+});
+
+test("a body changed while the key resolver runs cannot make the attestation cover other bytes", async () => {
+  const body = new Uint8Array(BODY);
+  const message = signedPost({ body });
+  const proof = await verifyRecommendationHttpMessageSignature(message, httpPolicy({
+    resolveKey: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      body.set(new TextEncoder().encode(BODY_TEXT.replace("member_consent_revoked", "member_consent_x_revoked").slice(0, BODY.length)));
+      return { key: keys.publicKey };
+    }
+  }));
+  assert.equal(proof.verified, true);
+  const issued = attest(proof);
+  assert.equal(issued.issued && issued.attestation.contentDigest, recommendationEvidenceContentDigest(EVIDENCE));
+});
+
+test("a body that is a window onto a larger buffer is copied as that window", async () => {
+  const backing = new Uint8Array(BODY.length + 20).fill(0x20);
+  backing.set(BODY, 10);
+  const proof = await verifyRecommendationHttpMessageSignature(signedPost({ body: backing.subarray(10, 10 + BODY.length) }), httpPolicy());
+  assert.equal(proof.verified, true);
+  backing.fill(0x7a);
+  assert.equal((attest(proof) as { attestation: { contentDigest: string } }).attestation.contentDigest, recommendationEvidenceContentDigest(EVIDENCE));
+});
+
+test("changing the repo proof input after verification does not move the attested record", () => {
+  const input = {
+    car: new Uint8Array(Buffer.from(REPO.present.carBase64, "base64")), did: REPO.did, collection: REPO.present.collection,
+    rkey: REPO.present.rkey, didDocument: structuredClone(REPO.didDocument), now: NOW
+  };
+  const proof = verifyRecommendationAtprotoRepoRecordProof(input);
+  assert.equal(proof.verified, true);
+  if (!proof.verified) return;
+  const expected = recommendationEvidenceContentDigest({ did: REPO.did, collection: REPO.present.collection, rkey: REPO.present.rkey, commitCid: proof.commitCid, recordCid: proof.recordCid, record: proof.record });
+
+  input.rkey = "other-rkey";
+  input.collection = "app.bsky.feed.post";
+  input.did = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa";
+  input.car.fill(0);
+  (input.didDocument as { id: string }).id = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb";
+  const issued = attest(proof);
+  assert.equal(issued.issued && issued.attestation.contentDigest, expected);
+  // Evidence that names the changed coordinates is not what was verified.
+  const altered = { did: input.did, collection: input.collection, rkey: input.rkey, commitCid: proof.commitCid, recordCid: proof.recordCid, record: proof.record };
+  assert.deepEqual(attest(proof, { evidence: altered }), { issued: false, reason: "evidence_mismatch" });
+  // The result reports what was checked.
+  assert.equal(proof.rkey, REPO.present.rkey);
+  assert.equal(proof.did, REPO.did);
+});
+
+test("repo proof input that answers differently on each read is checked and reported consistently", () => {
+  let reads = 0;
+  const input = {
+    car: new Uint8Array(Buffer.from(REPO.present.carBase64, "base64")), did: REPO.did, collection: REPO.present.collection,
+    get rkey() { reads += 1; return reads === 1 ? REPO.present.rkey : "other-rkey"; },
+    didDocument: REPO.didDocument, now: NOW
+  };
+  const proof = verifyRecommendationAtprotoRepoRecordProof(input as never);
+  assert.equal(proof.verified, true);
+  if (!proof.verified) return;
+  assert.equal(proof.rkey, REPO.present.rkey);
+  assert.equal(proof.status, "present");
+  const issued = attest(proof);
+  assert.equal(issued.issued && issued.attestation.contentDigest,
+    recommendationEvidenceContentDigest({ did: REPO.did, collection: REPO.present.collection, rkey: REPO.present.rkey, commitCid: proof.commitCid, recordCid: proof.recordCid, record: proof.record }));
+});
+
+test("the verified repo record cannot be edited through the result", () => {
+  const proof = verifyRecommendationAtprotoRepoRecordProof({ car: new Uint8Array(Buffer.from(REPO.present.carBase64, "base64")), did: REPO.did, collection: REPO.present.collection, rkey: REPO.present.rkey, didDocument: REPO.didDocument, now: NOW });
+  assert.equal(proof.verified, true);
+  if (!proof.verified || proof.status !== "present") return;
+  const before = (attest(proof) as { attestation: { contentDigest: string } }).attestation.contentDigest;
+  const record = proof.record as Record<string, unknown>;
+  assert.throws(() => { record.displayName = "edited"; }, TypeError);
+  assert.throws(() => { record.added = true; }, TypeError);
+  assert.throws(() => { (proof as { rkey: string }).rkey = "x"; }, TypeError);
+  assert.equal((attest(proof) as { attestation: { contentDigest: string } }).attestation.contentDigest, before);
+});
+
+test("changing the document handed to the object proof verifier afterwards does not change the attestation", async () => {
+  const did = `did:key:${W3C.publicKeyMultibase}`;
+  const document = structuredClone(W3C.securedCredential);
+  const proof = await verifyRecommendationObjectIntegrityProof({
+    document, now: "2023-02-25T00:00:00Z", expectedController: did,
+    resolveVerificationMethod: () => ({ publicKeyMultibase: W3C.publicKeyMultibase, controller: did, relationships: ["assertionMethod"] })
+  });
+  assert.equal(proof.verified, true);
+  if (!proof.verified) return;
+  const expected = recommendationEvidenceContentDigest(W3C.unsecuredCredential);
+  document.name = "edited";
+  document.credentialSubject.alumniOf = { id: "did:example:other" };
+  document.proof.proofValue = "z";
+  assert.equal((attest(proof) as { attestation: { contentDigest: string } }).attestation.contentDigest, expected);
+  // The returned document is a frozen copy, at every depth, so it cannot be edited through the result.
+  const returned = proof.document as { name?: string; credentialSubject: Record<string, unknown> };
+  assert.throws(() => { returned.name = "edited"; }, TypeError);
+  assert.throws(() => { returned.credentialSubject.added = 1; }, TypeError);
+  assert.throws(() => { (proof as { document: unknown }).document = {}; }, TypeError);
+  assert.equal((attest(proof) as { attestation: { contentDigest: string } }).attestation.contentDigest, expected);
+});
+
+test("evidence changed after the call does not change the issued digest, and evidence with hooks is refused", async () => {
+  const proof = await verifyRecommendationHttpMessageSignature(signedPost(), httpPolicy());
+  const verifiedDigest = recommendationEvidenceContentDigest(EVIDENCE);
+
+  const evidence = { ...EVIDENCE };
+  const first = attest(proof, { evidence });
+  evidence.kind = "edited";
+  const second = attest(proof, { evidence: { ...EVIDENCE } });
+  assert.equal(first.issued && first.attestation.contentDigest, verifiedDigest);
+  assert.equal(second.issued && second.attestation.contentDigest, verifiedDigest);
+  assert.deepEqual(attest(proof, { evidence }), { issued: false, reason: "evidence_mismatch" });
+
+  // A getter, a toJSON, an accessor on a nested value and a class instance are not plain data.
+  let getterReads = 0;
+  const withGetter = { get setSourceId() { getterReads += 1; return "set:example/1"; }, kind: "member_consent_revoked" };
+  assert.deepEqual(attest(proof, { evidence: withGetter }), { issued: false, reason: "invalid_attestation_input" });
+  assert.equal(getterReads, 0);
+  assert.deepEqual(attest(proof, { evidence: { ...EVIDENCE, toJSON: () => EVIDENCE } }), { issued: false, reason: "invalid_attestation_input" });
+  assert.deepEqual(attest(proof, { evidence: { ...EVIDENCE, nested: { get x() { return 1; } } } }), { issued: false, reason: "invalid_attestation_input" });
+  class Shaped { setSourceId = "set:example/1"; kind = "member_consent_revoked"; }
+  assert.deepEqual(attest(proof, { evidence: new Shaped() }), { issued: false, reason: "invalid_attestation_input" });
+
+  // A Proxy that changes its answers. Whatever it does, an attestation is only ever issued for the verified digest.
+  let calls = 0;
+  const shifting = new Proxy({ ...EVIDENCE }, { get: (target, key, receiver) => (key === "kind" && ++calls > 1 ? "other" : Reflect.get(target, key, receiver)) });
+  const viaProxy = attest(proof, { evidence: shifting });
+  assert.ok(!viaProxy.issued || viaProxy.attestation.contentDigest === verifiedDigest);
+  const throwing = new Proxy({}, { get() { throw new Error("boom"); }, ownKeys() { throw new Error("boom"); } });
+  assert.deepEqual(attest(proof, { evidence: throwing }), { issued: false, reason: "invalid_attestation_input" });
+});
+
+test("a second attestation after the caller changed things still carries the first digest", async () => {
+  const body = new Uint8Array(BODY);
+  const proof = await verifyRecommendationHttpMessageSignature(signedPost({ body }), httpPolicy());
+  const first = attest(proof);
+  body.fill(0x20);
+  const second = attest(proof, { subjectId: "someone-else" });
+  assert.equal(first.issued && second.issued && first.attestation.contentDigest === second.attestation.contentDigest, true);
+});
