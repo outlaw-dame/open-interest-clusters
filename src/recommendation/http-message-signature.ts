@@ -26,8 +26,9 @@ import { typedArrayByteLength } from "../utils/typed-array-length.js";
 
 // Verifies an HTTP message signature (RFC 9421, or the draft-cavage-12 form Mastodon and most of the
 // fediverse still send) against a key the caller supplies or resolves through an injected function.
-// It uses only node:crypto. Nothing here makes a network request: fetching the actor document that
-// holds the key, with SSRF limits, is the caller's job. A `verified: true` result means the signature
+// Signature checks go through a CryptoProvider (Node's by default, or one the caller injects).
+// Nothing here makes a network request: fetching the actor document that holds the key, with SSRF
+// limits, is the caller's job. A `verified: true` result means the signature
 // is valid over the covered parts of this message under that key. It does not mean the key belongs to
 // whoever the caller thinks it does; that is what the key resolver has to establish.
 //
