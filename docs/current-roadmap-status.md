@@ -43,6 +43,7 @@ The engine remains privacy-preserving, consent-respecting, opt-in, protocol-neut
 | Phase 6 — Generalized recommendation action-plan contracts | **Complete** (commit d66c76b) | `createRecommendationCandidateActionPlan`: non-executable, candidate-bound plans gated on eligibility and verified provider capability. See `recommendation-candidate-action-plans.md`. The onboarding hashtag-follow plan is unchanged |
 | Phase 7 — Onboarding lifecycle and refresh | **Complete** (merged in PRs #128 to #140, released in 0.4.0 through the bump in PR #141) | Selection edits and removals as ledger retractions, plan staleness assessment, candidate-cache invalidation, crash-safe persistence moves. See `phase7-onboarding-lifecycle.md` for limits |
 | Phase 8 — Reference onboarding integration and UX examples | **Implemented** (landed in PR #142) | Runnable, dependency-free reference flow in `examples/`, tested from `tests/phase8-reference-*.test.ts`, kept out of the npm tarball. See [`phase8-reference-onboarding.md`](phase8-reference-onboarding.md) |
+| Phase 9 — Consuming federated categories (FEP-2fa1) | **PROPOSED**, design approved, implementation not started | Consumer-only design for reading `Category` tags as untrusted claims. See [`phase9-federated-categories.md`](phase9-federated-categories.md) |
 
 The idempotent signal ledger and retraction architecture is **not** Phase 4. It was implemented earlier and is a prerequisite already satisfied by the current repository.
 
