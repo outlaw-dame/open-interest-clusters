@@ -170,7 +170,7 @@ Done is not the same as complete, so here is what is still open.
 **HTTP signatures**
 
 - A key fetcher for actor documents and `publicKeyPem` that is SSRF-safe, plus a cache with a short TTL and a key rotation story. The public JSON fetcher from the Mastodon source work is on main and is the likely base, but it is not wired to the verifiers, and it needs a decision on accepting `application/activity+json` and `application/did+json` responses.
-- Mastodon-style Linked Data Signatures (`RsaSignature2017`, still sent by older servers) and `eddsa-rdfc-2022` need RDF Dataset Canonicalization, which means a JSON-LD processor and a safe context loader. That is a dependency decision. It was not attempted.
+- Mastodon-style Linked Data Signatures (`RsaSignature2017`, still sent by older servers) and `eddsa-rdfc-2022` need RDF Dataset Canonicalization, which means a JSON-LD processor and a safe context loader. That is a dependency decision. It was not attempted. [`ld-signatures-assessment.md`](ld-signatures-assessment.md) covers who needs these, what verifying them takes and when it would be worth building.
 - The RFC 9421 pieces listed under "Not done" above.
 - A shared nonce or activity-id replay store. The hook is there and the store is yours.
 
