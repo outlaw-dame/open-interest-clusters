@@ -4,7 +4,8 @@ import {
   type RecommendationEvidenceAttestation
 } from "./evidence-attestation.js";
 import type { RecommendationEvidenceKind } from "./evidence-verifier.js";
-import { isRegisteredVerifiedProofResult, verifiedProofMaterialDigest } from "./proof-registry.js";
+import { parseRepoPathText } from "./atproto-repo-core.js";
+import { isRegisteredVerifiedProofResult, verifiedProofMaterialDigest, verifiedProofSelectionDigest } from "./proof-registry.js";
 
 // Turns a verified proof into a signature-class evidence attestation. The only things accepted are
 // the frozen results that verifyRecommendationHttpMessageSignature, verifyRecommendationObjectIntegrityProof
@@ -12,7 +13,8 @@ import { isRegisteredVerifiedProofResult, verifiedProofMaterialDigest } from "./
 // object that merely looks like one, a failed result, or an origin-only fetch is refused, so nothing
 // here can produce a signature-class attestation without a proof that actually checked out. The
 // attestation's content digest is the digest of material the verifier snapshotted at verification time
-// (a copy of the body, the frozen document, or the frozen record and coordinates), never of anything the
+// (a copy of the body, the frozen document, or the frozen record and coordinates; for a whole repo or a
+// firehose commit, the one record or operation the caller selected), never of anything the
 // caller still holds, so later changes to the caller's buffers or input objects do not reach it. The mechanism is
 // `protocol_signature` and the authority `protocol_native`, as for label attestations.
 // See docs/proof-verification.md.
@@ -21,6 +23,7 @@ export const RECOMMENDATION_PROOF_ATTESTATION_REFUSALS = [
   "not_a_verified_proof",
   "record_absent",
   "body_not_bound",
+  "selection_required",
   "evidence_mismatch",
   "invalid_attestation_input"
 ] as const;
@@ -54,6 +57,17 @@ export interface RecommendationProofAttestationInput {
    *   other way is not accepted, because the library cannot tell what it came from.
    */
   evidence?: unknown;
+  /**
+   * Which record to attest, for the proofs that cover many: a whole verified repo (`atproto_repo`) or a
+   * verified firehose commit (`atproto_firehose_commit`). `path` is `collection/rkey`. Required for those
+   * two and refused (`invalid_attestation_input`) for every other proof. It is read once, when this is
+   * called. A path the result does not hold, or a firehose delete, is `record_absent`. For these proofs
+   * the bound material is a snapshot of that one record or operation, not of the whole repo or commit:
+   *
+   * - Whole repo: `{ proofType: "atproto_repo", did, path, recordCid, rev, commitCid, record }`.
+   * - Firehose commit: `{ proofType: "atproto_firehose_commit", did, action, path, recordCid, rev, commitCid, record }`.
+   */
+  select?: { path: string };
 }
 
 const refuse = (reason: RecommendationProofAttestationRefusal): RecommendationProofAttestationResult =>
@@ -95,14 +109,35 @@ export function createRecommendationProofAttestation(input: RecommendationProofA
     case "atproto_repo_record":
       if (verified.status !== "present") return refuse("record_absent");
       break;
+    case "atproto_repo":
+    case "atproto_firehose_commit":
+      break;
     default:
       return refuse("not_a_verified_proof");
   }
 
-  // The digest is worked out on first use. A body that is not JSON, or material too large to digest, means
+  // Read once, here. The caller's object is not looked at again.
+  const selectInput = input.select;
+  const many = verified.proofType === "atproto_repo" || verified.proofType === "atproto_firehose_commit";
+  let selectedPath: string | undefined;
+  if (selectInput !== undefined) {
+    if (!many || selectInput === null || typeof selectInput !== "object") return refuse("invalid_attestation_input");
+    const path: unknown = selectInput.path;
+    if (typeof path !== "string") return refuse("invalid_attestation_input");
+    try {
+      parseRepoPathText(path);
+    } catch {
+      return refuse("invalid_attestation_input");
+    }
+    selectedPath = path;
+  } else if (many) {
+    return refuse("selection_required");
+  }
+
+  // The digest is worked out on use. A body that is not JSON, or material too large to digest, means
   // the result is real but cannot back an attestation.
-  const contentDigest = verifiedProofMaterialDigest(proof);
-  if (contentDigest === undefined) return refuse("invalid_attestation_input");
+  const contentDigest = selectedPath === undefined ? verifiedProofMaterialDigest(proof) : verifiedProofSelectionDigest(proof, selectedPath);
+  if (contentDigest === undefined) return refuse(selectedPath === undefined ? "invalid_attestation_input" : "record_absent");
   if (input.evidence !== undefined) {
     let supplied: string;
     try {

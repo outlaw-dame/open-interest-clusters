@@ -868,9 +868,9 @@ test("a verified commit is registered with a snapshot of what was verified, and 
   const sync = run(frameOf({ seq: 12, did: DID, time: "2026-11-28T19:10:00.000Z", rev: p.body.rev as string, blocks: car(p.signed.cid, [p.signed]) }, "#sync"));
   assert.ok(sync.verified);
   assert.equal(verifiedProofMaterialDigest(sync), undefined);
-  // Attestation is not wired for this proof type yet and refuses it.
+  // A commit alone is not attested, an operation has to be selected (see the proof attestation tests).
   const attested = createRecommendationProofAttestation({ proof: a, subjectId: "subject", sourceIds: ["source"], kind: "label", claim: "x", verifierId: "v" } as never);
-  assert.equal(attested.issued, false);
+  assert.deepEqual(attested, { issued: false, reason: "selection_required" });
 });
 
 test("the public entrypoint exports the firehose verifier", () => {

@@ -297,14 +297,26 @@ export function verifyRecommendationAtprotoRepo(input: RecommendationAtprotoRepo
     // The material is made now from strings captured above. It holds nothing from `input`, and not the CAR.
     const material = Object.freeze({ did, commitCid, dataCid, rev: commit.rev, recordCount: rows.length, recordsDigest });
 
+    // Each block was decoded and converted once during verification, so this cannot fail.
+    const recordOf = (row: Located): unknown => {
+      const range = ranges.get(row.cid) as { start: number; end: number };
+      return toJson(decodeDagCbor(bytes.subarray(range.start, range.end)));
+    };
+
     function* records(): Generator<RecommendationAtprotoRepoRecord, void, undefined> {
       for (const row of rows) {
-        const range = ranges.get(row.cid) as { start: number; end: number };
-        // Each block was decoded and converted once during verification, so this cannot fail.
-        const record = toJson(decodeDagCbor(bytes.subarray(range.start, range.end)));
-        yield Object.freeze({ path: row.path, collection: row.collection, rkey: row.rkey, cid: row.cid, record });
+        yield Object.freeze({ path: row.path, collection: row.collection, rkey: row.rkey, cid: row.cid, record: recordOf(row) });
       }
     }
+
+    // What an attestation for one record binds: where it is, which commit and revision vouch for it, and
+    // the record itself, decoded here from the private CAR copy. The whole repo is not part of it.
+    const rev = commit.rev;
+    const select = (path: string): unknown => {
+      const row = rows.find((candidate) => candidate.path === path);
+      if (row === undefined) return undefined;
+      return Object.freeze({ proofType: "atproto_repo" as const, did, path: row.path, recordCid: row.cid, rev, commitCid, record: recordOf(row) });
+    };
 
     return registerVerifiedProofResult(Object.freeze({
       verified: true as const,
@@ -321,7 +333,7 @@ export function verifyRecommendationAtprotoRepo(input: RecommendationAtprotoRepo
       recordsDigest,
       verifiedAt: nowIso,
       records
-    }), () => material);
+    }), () => material, select);
   } catch (error) {
     return refuseResult(refusalReason(error, RECOMMENDATION_ATPROTO_REPO_VERIFICATION_FAILURES) ?? "invalid_input");
   }

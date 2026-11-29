@@ -685,7 +685,11 @@ export function verifyRecommendationAtprotoFirehoseFrame(input: RecommendationAt
       nextRepo: Object.freeze({ rev, dataCid }),
       nextStream,
       verifiedAt: nowIso
-    }), () => material);
+    }), () => material, (path) => {
+      const op = frozenOps.find((candidate) => candidate.path === path);
+      if (op === undefined || op.cid === null) return undefined;
+      return Object.freeze({ proofType: "atproto_firehose_commit" as const, did: eventDid, action: op.action, path: op.path, recordCid: op.cid, rev, commitCid, record: op.record });
+    });
   } catch (error) {
     return refused(refusalReason(error, RECOMMENDATION_ATPROTO_FIREHOSE_FAILURES) ?? "invalid_input");
   }

@@ -640,9 +640,9 @@ test("a verified repo is registered with a digest of a bounded snapshot, and loo
   assert.equal(verifiedProofMaterialDigest(JSON.parse(JSON.stringify({ ...ra }))), undefined);
   assert.match(ra.recordsDigest, /^[0-9a-f]{64}$/u);
   assert.notEqual(ra.recordsDigest, rb.recordsDigest);
-  // The attestation issuer does not know this proof type yet, so it refuses rather than guessing.
+  // A whole result alone is not attested, a record has to be selected (see the proof attestation tests).
   const attestation = createRecommendationProofAttestation({ proof: ra, subjectId: "s", sourceIds: ["a"], kind: "k", claim: "c", verifierId: "v" } as never);
-  assert.equal(attestation.issued, false);
+  assert.deepEqual(attestation, { issued: false, reason: "selection_required" });
 });
 
 test("the public entrypoint exports the verifier and its limits", () => {
