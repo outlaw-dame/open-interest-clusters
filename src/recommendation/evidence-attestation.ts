@@ -252,6 +252,11 @@ export interface RecommendationEvidenceAttestationRequirement {
   now: string;
   /** The weakest proof class accepted. `signature` refuses origin-only attestations, and `origin` refuses `app_observed`. */
   requiredProof: RecommendationEvidenceAttestationProof;
+  /**
+   * The weakest authority accepted. It is not applied to `app_observed` attestations: those always carry
+   * `provider_probe`, which says nothing about a provider, so a floor above that does not reject them.
+   * Use `requiredProof` to keep them out.
+   */
   minimumAuthority: RecommendationProviderDiscoveryAuthority;
   /** Default 15 minutes, at most 7 days. */
   maxAgeMs?: number;
@@ -313,7 +318,8 @@ export function evaluateRecommendationEvidenceAttestation(
   if (nowMs - verifiedMs > maxAgeMs) return reject("expired");
   if (attestation.expiresAt !== undefined && Date.parse(attestation.expiresAt) <= nowMs) return reject("attestation_expired");
   if (proofRank(attestation.proof) < proofRank(requirement.requiredProof)) return reject("proof_insufficient");
-  // The authority of an app_observed attestation is fixed and says nothing about a provider, so it is not compared.
+  // An app_observed attestation always carries provider_probe authority, which says nothing about a provider,
+  // and the policy path passes protocol_native by default. So minimumAuthority is not applied to it.
   if (attestation.proof !== "app_observed" && !recommendationProviderDiscoveryAuthorityAtLeast(attestation.authority, requirement.minimumAuthority)) return reject("authority_insufficient");
   if (!constantTimeEqual(attestation.contentDigest, requirement.contentDigest)) return reject("digest_mismatch");
   return Object.freeze({ verified: true as const });

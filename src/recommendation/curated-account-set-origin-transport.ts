@@ -13,7 +13,10 @@ export interface RecommendationPublicJsonCuratedAccountSetTransportOptions {
    * (for example one that checks the resolved address). There is no way to pass in a ready-made fetcher.
    */
   fetchOptions?: PublicJsonFetchOptions;
-  /** Clock for the observation time. Defaults to the system clock. */
+  /**
+   * Clock for the observation time, which becomes the receipt's `verifiedAt`. Defaults to the system clock.
+   * It is trusted like `fetchImpl`: a clock that runs behind dates a stale read as fresh.
+   */
   now?: () => Date;
 }
 

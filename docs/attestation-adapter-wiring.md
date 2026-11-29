@@ -55,13 +55,13 @@ Summary of status:
 - authority fixed to `provider_probe` and not compared with `minimumAttestationAuthority`;
 - accepted only when the policy says `minimumAttestation: "app_observed"` explicitly, so `origin` and `signature` policies refuse it.
 
-Results never call this verified. Items accepted only on an `app_observed` attestation leave their kind out of `verifiedKinds`, are counted in a new optional `appObservedItems` field, and the state is `unverified` if nothing was accepted on origin or signature evidence and `partial` otherwise.
+Results never call this verified. Items accepted only on an `app_observed` attestation leave their kind out of `verifiedKinds` (so one app-observed item next to origin-attested ones of the same kind hides the verified ones too), are counted in a new optional `appObservedItems` field, and the state is `unverified` if nothing was accepted on origin or signature evidence and `partial` otherwise.
 
 ## 3. Derived attestations from one read
 
 This is built. It follows the registry pattern in `proof-registry.ts` and the issued-object pattern in `evidence-attestation.ts`.
 
-`createRecommendationPublicJsonCuratedAccountSetTransport` makes the one transport the clients treat as origin bound. It refuses any request that needs authentication. The Mastodon, Loops and Pixelfed clients gained `readFresh`, which returns `{ fresh, receipt? }` in the shape `diffRecommendationCuratedAccountSet` takes. A 404 or 410 from the shipped transport comes back as `not_found`. Every other failure is thrown and must be treated as an unknown read. With a transport the caller wrote, `readFresh` returns the read and no receipt.
+`createRecommendationPublicJsonCuratedAccountSetTransport` makes the one transport the clients treat as origin bound. It refuses any request that needs authentication. The Mastodon, Loops and Pixelfed clients gained `readFresh`, which returns `{ fresh, receipt? }` in the shape `diffRecommendationCuratedAccountSet` takes. A 404 or 410 from the shipped transport comes back as `not_found`. Every other failure is thrown and must be treated as an unknown read. With a transport the caller wrote, `readFresh` returns the read and no receipt. The transport's `now` option sets `observedAt`, and so the receipt's `verifiedAt`. Like `fetchImpl`, it is trusted: a clock set wrong dates a stale read as fresh. On the Pixelfed client a 404 has no body to take the set id from, so pass `knownSetId` (the `id` of the earlier read) to `readFresh` or the diff will not match it with an earlier set that had a body id.
 
 An origin read receipt is frozen and kept in a module-private `WeakMap`. Only the clients, reading through the shipped transport, mint one (`mintRecommendationOriginReadReceipt` is not exported from the package). The registry holds a deep-frozen copy of the read taken at read time, so changing the set object later changes nothing. JSON or `structuredClone` copies are never trusted. `isIssuedRecommendationOriginReadReceipt` is the public check.
 
@@ -100,7 +100,7 @@ Preconditions that would make a flip reasonable:
 
 - shipped provider-fetch paths for the other event kinds, or an agreed reason they stay app-observed;
 - a decision on how `app_observed` is handled by default;
-- a written migration, with either an explicit setting or leaving `evidenceVerifier` unset as the opt-out.
+- a written migration. Any flip would have to keep a way to opt out, because leaving `evidenceVerifier` unset is the state a flip removes.
 
 Breaking-change list a flip would carry:
 
@@ -114,6 +114,6 @@ Migration steps for callers if it ever flips:
 
 1. Move reads to the library's curated-set transport and pass the derived attestations in each call.
 2. For events the library cannot attest, set `evidenceVerifier: { minimumAttestation: "app_observed" }`. This is the explicit equivalent of today's behavior with honest labelling.
-3. Callers who want the old behavior unchanged leave `evidenceVerifier` unset, which requires the flip to keep that opt-out.
+3. Callers who want the old behavior unchanged need an explicit opt-out. Today that is leaving `evidenceVerifier` unset, which a flip would remove, so the flip has to provide another setting.
 
 **Decision recorded:** the default stays off. No flip branch was built. The breaking-change list above is what a flip would carry, and the preconditions are what to build first.
