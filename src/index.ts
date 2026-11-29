@@ -34,6 +34,7 @@ export * from "./recommendation/candidate-event-store.js";
 export * from "./recommendation/candidate-lifecycle.js";
 export * from "./recommendation/evidence-verifier.js";
 export * from "./recommendation/evidence-attestation.js";
+export * from "./recommendation/app-observed-attestation.js";
 export * from "./recommendation/onboarding-lifecycle.js";
 export {
   RECOMMENDATION_SUBJECT_LOCK_DEFAULT_TIMEOUT_MS,
