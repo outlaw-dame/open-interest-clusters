@@ -1,5 +1,6 @@
 import { createHash, verify } from "node:crypto";
 import {
+  CODEC_DAG_CBOR,
   DagCborError,
   DEFAULT_CAR_LIMITS,
   HARD_CAR_LIMITS,
@@ -44,6 +45,7 @@ export const RECOMMENDATION_ATPROTO_REPO_PROOF_FAILURES = [
   "high_s_signature",
   "signature_mismatch",
   "future_commit",
+  "stale_commit",
   "incomplete_proof",
   "malformed_tree",
   "malformed_record"
@@ -61,6 +63,14 @@ export interface RecommendationAtprotoRepoProofInput {
   didDocument: unknown;
   /** Caller's clock, RFC 3339. */
   now: string;
+  /**
+   * Refuse a commit made longer ago than this many milliseconds before `now` (`stale_commit`). Off by
+   * default, because a repo that has not changed lately is still a valid repo: its latest commit can
+   * be years old. Set it when the answer has to reflect recent state, and note that it bounds the
+   * commit's own timestamp, so a proof built from an old commit is refused even when the record
+   * itself was never touched since.
+   */
+  maxCommitAgeMs?: number;
   /** Tighter limits than the defaults (1 MiB, 256 blocks, 256 KiB per block). They cannot be raised past 8 MiB, 4096 blocks and 1 MiB. */
   limits?: Partial<CarLimits>;
 }
@@ -184,8 +194,8 @@ function readNode(bytes: Uint8Array): MstNode {
     const prefix = e.p;
     const suffix = e.k;
     if (typeof prefix !== "number" || prefix < 0 || !(suffix instanceof Uint8Array) || !(e.v instanceof RepoCid) || !(e.t === null || e.t instanceof RepoCid)) refuse("malformed_tree");
-    // The first entry has nothing to share a prefix with, and later ones cannot share more than the key before.
-    if (prefix > previous.length || (entries.length === 0 && prefix !== 0)) refuse("malformed_tree");
+    // An entry cannot share more than the key before it, and the first one has no key before it, so its prefix is 0.
+    if (prefix > previous.length) refuse("malformed_tree");
     const key = new Uint8Array(prefix + (suffix as Uint8Array).length);
     key.set(previous.subarray(0, prefix as number));
     key.set(suffix as Uint8Array, prefix as number);
@@ -243,6 +253,9 @@ function toJson(value: DagCborValue): unknown {
   if (value instanceof Uint8Array) return Object.freeze({ $bytes: Buffer.from(value).toString("base64").replace(/=+$/u, "") });
   if (Array.isArray(value)) return Object.freeze(value.map(toJson));
   if (value !== null && typeof value === "object") {
+    // A map with one of these keys would print the same as a CID or a byte string, so it is refused
+    // rather than rendered. The ATProto data model does not allow them in records either.
+    if (Object.hasOwn(value, "$link") || Object.hasOwn(value, "$bytes")) return refuse("malformed_record");
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value)) {
       Object.defineProperty(out, key, { value: toJson((value as { [k: string]: DagCborValue })[key] as DagCborValue), enumerable: true, writable: false, configurable: false });
@@ -270,7 +283,7 @@ function validateCommit(raw: DagCborValue, did: string): { data: RepoCid; rev: s
   if (commit.version !== 3) refuse(typeof commit.version === "number" ? "unsupported_commit_version" : "malformed_commit");
   if (typeof commit.did !== "string") refuse("malformed_commit");
   if (commit.did !== did) refuse("commit_did_mismatch");
-  if (!(commit.data instanceof RepoCid) || commit.data.codec !== 0x71) refuse("malformed_commit");
+  if (!(commit.data instanceof RepoCid) || commit.data.codec !== CODEC_DAG_CBOR) refuse("malformed_commit");
   if (!(commit.prev === null || commit.prev instanceof RepoCid)) refuse("malformed_commit");
   if (typeof commit.rev !== "string" || !TID_PATTERN.test(commit.rev)) refuse("malformed_commit");
   if (!(commit.sig instanceof Uint8Array) || commit.sig.length !== 64) refuse("malformed_signature");
@@ -291,9 +304,12 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
   try {
     if (input === null || typeof input !== "object") refuse("invalid_input");
     if (!(input.car instanceof Uint8Array)) refuse("invalid_input");
-    if (typeof input.did !== "string" || input.did.length > 2_048 || !DID_PATTERN.test(input.did)) refuse("invalid_input");
-    if (typeof input.collection !== "string" || input.collection.length > 317 || !NSID_PATTERN.test(input.collection)) refuse("invalid_input");
-    if (typeof input.rkey !== "string" || !RKEY_PATTERN.test(input.rkey) || input.rkey === "." || input.rkey === "..") refuse("invalid_input");
+    // Read each coordinate once. Everything below, and the result, uses these copies, so a getter or a
+    // later write to `input` cannot make the checked values differ from the ones reported or attested.
+    const { did, collection, rkey } = input;
+    if (typeof did !== "string" || did.length > 2_048 || !DID_PATTERN.test(did)) refuse("invalid_input");
+    if (typeof collection !== "string" || collection.length > 317 || !NSID_PATTERN.test(collection)) refuse("invalid_input");
+    if (typeof rkey !== "string" || !RKEY_PATTERN.test(rkey) || rkey === "." || rkey === "..") refuse("invalid_input");
     let nowIso: string;
     try {
       nowIso = normalizeStrictRfc3339Timestamp(input.now, "Invalid clock.");
@@ -302,6 +318,7 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
     }
     const nowMs = Date.parse(nowIso);
     const limits = normalizeLimits(input.limits);
+    if (input.maxCommitAgeMs !== undefined && (!Number.isSafeInteger(input.maxCommitAgeMs) || input.maxCommitAgeMs < 1)) refuse("invalid_input");
 
     let car;
     try {
@@ -311,11 +328,11 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
     }
     const commitBlock = car.blocks.get(car.root.toString());
     if (commitBlock === undefined) refuse("commit_missing");
-    const { data, rev, sig, unsigned } = validateCommit(decodeBlock(commitBlock as Uint8Array, "malformed_commit"), input.did);
+    const { data, rev, sig, unsigned } = validateCommit(decodeBlock(commitBlock as Uint8Array, "malformed_commit"), did);
 
     let imported;
     try {
-      imported = importAtprotoMultikey(findDidDocumentMultikey(input.didDocument, input.did, "#atproto"));
+      imported = importAtprotoMultikey(findDidDocumentMultikey(input.didDocument, did, "#atproto"));
     } catch (error) {
       return refuseResult(error instanceof MultikeyError ? error.reason : "malformed_key");
     }
@@ -333,12 +350,15 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
     // Only after the signature: a commit dated in the future by more than a few minutes is not honest.
     const revMs = tidTimeMs(rev) as number;
     if (revMs > nowMs + MAX_FUTURE_COMMIT_MS) refuse("future_commit");
+    if (input.maxCommitAgeMs !== undefined && nowMs - revMs > input.maxCommitAgeMs) refuse("stale_commit");
 
-    const target = `${input.collection}/${input.rkey}`;
+    const target = `${collection}/${rkey}`;
     const found = walkTree(data, target, car.blocks);
 
     let record: unknown;
     if (found !== null) {
+      // Records are DAG-CBOR. A raw-codec CID in the tree is not a record, even if the hash matches.
+      if (found.codec !== CODEC_DAG_CBOR) refuse("malformed_record");
       const block = car.blocks.get(found.toString());
       if (block === undefined) refuse("incomplete_proof");
       const decoded = decodeBlock(block as Uint8Array, "malformed_record");
@@ -346,20 +366,25 @@ export function verifyRecommendationAtprotoRepoRecordProof(input: Recommendation
       record = toJson(decoded);
     }
 
+    const recordCid = found === null ? undefined : found.toString();
+    const commitCid = car.root.toString();
+    // The attested material is made now from the strings and the frozen record captured above. It holds
+    // nothing from `input`, so the CAR bytes and DID document are not kept alive by the result.
+    const material = Object.freeze({ did, collection, rkey, commitCid, recordCid, record });
     return registerVerifiedProofResult(Object.freeze({
       verified: true as const,
       proofType: "atproto_repo_record" as const,
-      did: input.did,
-      collection: input.collection,
-      rkey: input.rkey,
-      commitCid: car.root.toString(),
+      did,
+      collection,
+      rkey,
+      commitCid,
       rev,
       revTime: new Date(revMs).toISOString(),
       keyType: imported.curve.name,
       status: found === null ? ("absent" as const) : ("present" as const),
-      ...(found === null ? {} : { recordCid: found.toString(), record }),
+      ...(recordCid === undefined ? {} : { recordCid, record }),
       verifiedAt: nowIso
-    }));
+    }), () => material);
   } catch (error) {
     return refuseResult(error instanceof Refusal ? error.reason : "invalid_input");
   }

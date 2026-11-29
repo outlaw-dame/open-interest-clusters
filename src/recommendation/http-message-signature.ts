@@ -1,4 +1,5 @@
-import { constants, createHash, createPublicKey, timingSafeEqual, verify, type KeyObject } from "node:crypto";
+import { constants, createHash, createPublicKey, KeyObject, timingSafeEqual, verify } from "node:crypto";
+import { nonceAccepted } from "./proof-nonce.js";
 import { registerVerifiedProofResult } from "./proof-registry.js";
 import { normalizeStrictRfc3339Timestamp } from "./strict-rfc3339.js";
 import {
@@ -135,7 +136,10 @@ export interface RecommendationHttpSignaturePolicy {
   requireNonce?: boolean;
   /**
    * Called after the signature has verified, never before, so unsigned input cannot fill a store. Return
-   * false for a nonce already seen. A throw counts as a refusal.
+   * false for a nonce already seen. A throw counts as a refusal. Supplying this implies `requireNonce`:
+   * a signature with no nonce is refused as `missing_nonce`, since it could never be checked for replay.
+   * Cavage signatures carry no nonce, so this refuses every one of them. Use a separate policy for
+   * peers that sign that way.
    */
   acceptNonce?(info: RecommendationHttpSignatureNonceInfo): boolean | Promise<boolean>;
   /**
@@ -162,6 +166,10 @@ export interface RecommendationHttpSignatureVerified {
   readonly coveredComponents: readonly string[];
   /** True only when a covered body digest matched the body that was supplied. */
   readonly bodyBound: boolean;
+  /** `sha256:` and 64 hex digits over the exact signature base that verified: the covered values and the signature parameters. */
+  readonly signatureBaseSha256: string;
+  /** `sha256:` and 64 hex digits over the body that was checked against a covered digest. Present exactly when `bodyBound` is true. */
+  readonly bodySha256?: string;
   /** The `now` this verification used, RFC 3339. */
   readonly verifiedAt: string;
 }
@@ -249,7 +257,9 @@ function normalizeMessage(message: unknown): NormalizedMessage {
   let body: Uint8Array | undefined;
   if (m.body !== undefined) {
     if (!(m.body instanceof Uint8Array) || m.body.length > MAX_BODY_BYTES) refuse("invalid_input");
-    body = m.body;
+    // Copy now. The digest check and the attestation both work from these bytes, so the caller reusing
+    // or overwriting its buffer later (a pooled read buffer, say) cannot change what was verified.
+    body = new Uint8Array(m.body);
   }
   if (m.kind === "response") {
     if (typeof m.status !== "number" || !Number.isInteger(m.status) || m.status < 100 || m.status > 599) refuse("invalid_input");
@@ -374,6 +384,10 @@ function sha(algorithm: "sha256" | "sha512", body: Uint8Array): Uint8Array {
   return new Uint8Array(createHash(algorithm).update(body).digest());
 }
 
+function sha256Label(data: Uint8Array): string {
+  return `sha256:${createHash("sha256").update(data).digest("hex")}`;
+}
+
 /** Checks a Content-Digest (RFC 9530) value against the body. Every known algorithm present must match. */
 function checkContentDigest(value: string, body: Uint8Array): void {
   let members: SfDictionaryMember[];
@@ -428,10 +442,9 @@ function toPublicKey(input: unknown): KeyObject {
       if (input.length > 16_384 || !/^\s*-----BEGIN PUBLIC KEY-----/u.test(input)) return refuse("invalid_key");
       return createPublicKey(input);
     }
-    if (input !== null && typeof input === "object" && "type" in input && typeof (input as KeyObject).type === "string" && "asymmetricKeyType" in input) {
-      const key = input as KeyObject;
-      if (key.type !== "public") return refuse("invalid_key");
-      return key;
+    if (input instanceof KeyObject) {
+      if (input.type !== "public") return refuse("invalid_key");
+      return input;
     }
     if (input !== null && typeof input === "object" && !Array.isArray(input)) {
       const jwk = input as Record<string, unknown>;
@@ -529,6 +542,7 @@ function normalizePolicy(policy: RecommendationHttpSignaturePolicy): NormalizedP
   if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1 || maxAgeMs > MAX_MAX_AGE_MS) refuse("invalid_input");
   if (!Number.isSafeInteger(skewMs) || skewMs < 0 || skewMs > MAX_CLOCK_SKEW_MS) refuse("invalid_input");
   if (!Number.isSafeInteger(minRsaBits) || minRsaBits < FLOOR_MIN_RSA_BITS || minRsaBits > 16_384) refuse("invalid_input");
+  if (policy.acceptNonce !== undefined && typeof policy.acceptNonce !== "function") refuse("invalid_input");
   if (policy.label !== undefined && (typeof policy.label !== "string" || policy.label.length > 64)) refuse("invalid_input");
   return {
     nowMs: Date.parse(nowIso), nowIso, standards, required, algorithms: new Set(algorithms),
@@ -541,9 +555,23 @@ function checkKeyId(value: unknown): string {
   return value as string;
 }
 
+/**
+ * A `created` or `expires` value in seconds. Only plain digits are accepted, and the value has to stay a
+ * safe integer once turned into milliseconds. Anything else (a sign, a fraction, an exponent, blanks,
+ * text) is refused, because `parseInt` turns junk into NaN and NaN makes every age comparison false.
+ */
+function epochSeconds(value: number | string): number {
+  if (typeof value === "string" && !/^[0-9]{1,15}$/u.test(value)) return refuse("malformed_signature");
+  const seconds = typeof value === "string" ? Number.parseInt(value, 10) : value;
+  if (!Number.isSafeInteger(seconds) || seconds < 0 || !Number.isSafeInteger(seconds * 1000)) return refuse("malformed_signature");
+  return seconds;
+}
+
 function checkFreshness(policy: NormalizedPolicy, createdSec: number | undefined, expiresSec: number | undefined, fallbackMs: number | undefined): void {
   const createdMs = createdSec === undefined ? fallbackMs : createdSec * 1000;
   if (createdMs === undefined) refuse("missing_created");
+  // createdSec, expiresSec and fallbackMs are all finite safe integers by now (epochSeconds, or a date
+  // that was checked with Number.isFinite), so the comparisons below cannot see a NaN.
   if ((createdMs as number) > policy.nowMs + policy.skewMs) refuse("future_created");
   if (policy.nowMs - (createdMs as number) > policy.maxAgeMs + policy.skewMs) refuse("expired");
   if (expiresSec !== undefined && expiresSec * 1000 <= policy.nowMs - policy.skewMs) refuse("expired");
@@ -560,8 +588,8 @@ function assertRequired(covered: readonly string[], required: readonly string[])
 function intParam(params: readonly SfParameter[], key: string): number | undefined {
   const p = params.find((x) => x.key === key);
   if (p === undefined) return undefined;
-  if (p.value.kind !== "integer" || p.value.value < 0) return refuse("malformed_signature");
-  return p.value.value;
+  if (p.value.kind !== "integer") return refuse("malformed_signature");
+  return epochSeconds(p.value.value);
 }
 
 function stringParam(params: readonly SfParameter[], key: string, max: number): string | undefined {
@@ -584,7 +612,8 @@ interface Candidate {
   label: string | undefined;
   /** Used for freshness when there is no `created`. */
   dateMs: number | undefined;
-  bodyBound: boolean;
+  /** Set only when a covered digest header was compared with the supplied body and matched. */
+  bodySha256: string | undefined;
 }
 
 function buildRfc9421(message: NormalizedMessage, policy: NormalizedPolicy): Candidate {
@@ -639,18 +668,18 @@ function buildRfc9421(message: NormalizedMessage, policy: NormalizedPolicy): Can
   const paramsText = `(${list.items.map(serializeSfItem).join(" ")})${serializeSfParameters(list.params)}`;
   lines.push(`"@signature-params": ${paramsText}`);
 
-  let bodyBound = false;
+  let bodySha256: string | undefined;
   if (covered.includes("content-digest")) {
     if (message.body !== undefined) {
       checkContentDigest(singleHeader(message, "content-digest"), message.body);
-      bodyBound = true;
+      bodySha256 = sha256Label(message.body);
     }
   }
   return {
     standard: "rfc9421", keyId, claimedAlgorithm, signature: sig.value.value,
     base: new Uint8Array(Buffer.from(lines.join("\n"), "utf8")),
     covered,
-    created, expires, nonce, label: member.key, dateMs: undefined, bodyBound
+    created, expires, nonce, label: member.key, dateMs: undefined, bodySha256
   };
 }
 
@@ -719,11 +748,11 @@ function buildCavage(message: NormalizedMessage): Candidate {
 
   // `created` and `expires` are only trustworthy when the signature covers them as pseudo-headers.
   // Otherwise they sit outside the signed bytes and anyone could edit them.
-  const created = params.created !== undefined && names.includes("(created)") ? Number.parseInt(params.created, 10) : undefined;
-  const expires = params.expires !== undefined && names.includes("(expires)") ? Number.parseInt(params.expires, 10) : undefined;
+  const created = params.created !== undefined && names.includes("(created)") ? epochSeconds(params.created) : undefined;
+  const expires = params.expires !== undefined && names.includes("(expires)") ? epochSeconds(params.expires) : undefined;
   const lines: string[] = [];
   let dateMs: number | undefined;
-  let bodyBound = false;
+  let bodySha256: string | undefined;
   for (const name of names) {
     if (name === "(request-target)") {
       lines.push(`(request-target): ${message.method.toLowerCase()} ${message.query === undefined ? message.path : `${message.path}?${message.query}`}`);
@@ -744,7 +773,7 @@ function buildCavage(message: NormalizedMessage): Candidate {
       }
       if (name === "digest" && message.body !== undefined) {
         checkLegacyDigest(value, message.body);
-        bodyBound = true;
+        bodySha256 = sha256Label(message.body);
       }
     }
   }
@@ -752,7 +781,7 @@ function buildCavage(message: NormalizedMessage): Candidate {
     standard: "cavage", keyId, claimedAlgorithm: params.algorithm,
     signature: new Uint8Array(Buffer.from(params.signature, "base64")),
     base: new Uint8Array(Buffer.from(lines.join("\n"), "utf8")),
-    covered: names, created, expires, nonce: undefined, label: undefined, dateMs, bodyBound
+    covered: names, created, expires, nonce: undefined, label: undefined, dateMs, bodySha256
   };
 }
 
@@ -794,8 +823,10 @@ export async function verifyRecommendationHttpMessageSignature(
     } else {
       checkFreshness(p, candidate.created, candidate.expires, candidate.dateMs);
     }
-    if (policy.requireBodyDigest === true && !candidate.bodyBound) refuse("body_not_bound");
-    if (policy.requireNonce === true && candidate.nonce === undefined) refuse("missing_nonce");
+    if (policy.requireBodyDigest === true && candidate.bodySha256 === undefined) refuse("body_not_bound");
+    // A replay store only helps when there is a nonce to put in it. If the caller gave us one, a
+    // signature without a nonce is refused, otherwise it would skip the store and replay freely.
+    if ((policy.requireNonce === true || policy.acceptNonce !== undefined) && candidate.nonce === undefined) refuse("missing_nonce");
 
     let resolved: RecommendationHttpSignatureResolvedKey | undefined;
     try {
@@ -814,20 +845,16 @@ export async function verifyRecommendationHttpMessageSignature(
     if (!verifyPrimitive(prepared, candidate.base, candidate.signature)) refuse("signature_mismatch");
 
     if (candidate.nonce !== undefined && policy.acceptNonce !== undefined) {
-      let fresh = false;
-      try {
-        fresh = (await policy.acceptNonce({
-          keyId: candidate.keyId,
-          nonce: candidate.nonce,
-          ...(candidate.created === undefined ? {} : { created: candidate.created })
-        })) === true;
-      } catch {
-        fresh = false;
-      }
+      const fresh = await nonceAccepted(policy.acceptNonce, {
+        keyId: candidate.keyId,
+        nonce: candidate.nonce,
+        ...(candidate.created === undefined ? {} : { created: candidate.created })
+      });
       if (!fresh) refuse("replayed");
     }
 
-    return registerVerifiedProofResult(Object.freeze({
+    const signatureBaseSha256 = sha256Label(candidate.base);
+    const result = Object.freeze({
       verified: true as const,
       proofType: "http_message_signature" as const,
       standard,
@@ -838,9 +865,19 @@ export async function verifyRecommendationHttpMessageSignature(
       ...(candidate.expires === undefined ? {} : { expires: candidate.expires }),
       ...(candidate.nonce === undefined ? {} : { nonce: candidate.nonce }),
       coveredComponents: Object.freeze([...candidate.covered]),
-      bodyBound: candidate.bodyBound,
+      bodyBound: candidate.bodySha256 !== undefined,
+      signatureBaseSha256,
+      ...(candidate.bodySha256 === undefined ? {} : { bodySha256: candidate.bodySha256 }),
       verifiedAt: p.nowIso
-    }));
+    });
+    // What an attestation can later vouch for is the body that matched the covered digest, read as JSON.
+    // `m.body` is the private copy made in normalizeMessage, the same bytes that were hashed above. It is
+    // kept (up to 8 MiB) for as long as the result is reachable, and only parsed if someone attests.
+    const checkedBody = candidate.bodySha256 === undefined ? undefined : m.body;
+    return registerVerifiedProofResult(result, () => {
+      if (checkedBody === undefined) throw new TypeError("No body was bound.");
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(checkedBody));
+    });
   } catch (error) {
     return refuseResult(error instanceof Refusal ? error.reason : "invalid_input");
   }

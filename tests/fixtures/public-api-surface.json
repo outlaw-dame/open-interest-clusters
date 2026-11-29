@@ -742,6 +742,7 @@
       "high_s_signature",
       "signature_mismatch",
       "future_commit",
+      "stale_commit",
       "incomplete_proof",
       "malformed_tree",
       "malformed_record"
@@ -1196,6 +1197,10 @@
       "future_created",
       "proof_too_old",
       "proof_expired",
+      "domain_mismatch",
+      "challenge_mismatch",
+      "missing_nonce",
+      "replayed",
       "signature_mismatch"
     ],
     "RECOMMENDATION_ONBOARDING_WITHDRAWAL_REASONS": [
@@ -1238,7 +1243,7 @@
       "not_a_verified_proof",
       "record_absent",
       "body_not_bound",
-      "evidence_required",
+      "evidence_mismatch",
       "invalid_attestation_input"
     ],
     "RECOMMENDATION_PROTOCOLS": [

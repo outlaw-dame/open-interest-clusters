@@ -236,6 +236,70 @@ test("a key that is not on the algorithm list is refused, and the signature's ow
   assert.equal((await verifyRecommendationHttpMessageSignature(messageWith(rightClaim), policy({}, resolve))).verified, true);
 });
 
+test("the algorithm the resolver declares has to match the key it returned", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const p256 = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const signed = signRfc9421({ key: ed.privateKey });
+  assert.equal((await verifyRecommendationHttpMessageSignature(messageWith(signed), policy({}, { k1: { key: ed.publicKey, algorithm: "ed25519" } }))).verified, true);
+  for (const wrong of ["ecdsa-p256-sha256", "rsa-pss-sha512", "rsa-v1_5-sha256"] as const) {
+    assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(signed), policy({}, { k1: { key: ed.publicKey, algorithm: wrong } }))), "algorithm_mismatch", `ed25519 key declared ${wrong}`);
+  }
+  for (const wrong of ["ed25519", "rsa-pss-sha512", "rsa-v1_5-sha256"] as const) {
+    assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(signed), policy({}, { k1: { key: p256.publicKey, algorithm: wrong } }))), "algorithm_mismatch", `P-256 key declared ${wrong}`);
+  }
+});
+
+test("a KeyObject is recognised by type, not by shape", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const signed = signRfc9421({ key: ed.privateKey });
+  const lookalike = { type: "public", asymmetricKeyType: "ed25519", asymmetricKeyDetails: {}, export: () => Buffer.alloc(0) };
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(signed), policy({}, { k1: { key: lookalike as never } }))), "invalid_key");
+  // Prototype tricks do not turn a plain object into a key either.
+  const faked = Object.assign(Object.create(null), { type: "public", asymmetricKeyType: "ed25519" });
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(signed), policy({}, { k1: { key: faked as never } }))), "invalid_key");
+  assert.equal((await verifyRecommendationHttpMessageSignature(messageWith(signed), policy({}, { k1: { key: ed.publicKey } }))).verified, true);
+});
+
+test("a digest header that names no algorithm we know proves nothing and is never reported as binding the body", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const body = enc.encode("hello");
+  const unknownDigests = ["md5=:AAAA:", "sha-1=:AAAA:", "unixsum=:AAAA:", "md5=:AAAA:, sha=:BBBB:"];
+  for (const value of unknownDigests) {
+    const signed = signRfc9421({ key: ed.privateKey, ids: ['"@method"', '"content-digest"'], values: { '"content-digest"': value } });
+    const message = { ...messageWith(signed, [["Content-Digest", value]]), body } as RecommendationHttpSignatureMessage;
+    const result = await verifyRecommendationHttpMessageSignature(message, policy({ requiredComponents: { rfc9421: ["content-digest"] } }, { k1: { key: ed.publicKey } }));
+    assert.equal(reasonOf(result), "digest_mismatch", value);
+  }
+  // An unknown member beside a matching known one is fine: the known one is what gets compared.
+  const good = `sha-256=:${createHash("sha256").update(body).digest("base64")}:`;
+  const mixed = `md5=:AAAA:, ${good}`;
+  const signed = signRfc9421({ key: ed.privateKey, ids: ['"@method"', '"content-digest"'], values: { '"content-digest"': mixed } });
+  const message = { ...messageWith(signed, [["Content-Digest", mixed]]), body } as RecommendationHttpSignatureMessage;
+  const result = await verifyRecommendationHttpMessageSignature(message, policy({ requiredComponents: { rfc9421: ["content-digest"] } }, { k1: { key: ed.publicKey } }));
+  assert.equal(result.verified && result.bodyBound, true);
+});
+
+test("a cavage Digest header that names no algorithm we know proves nothing either", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const body = '{"hello": "world"}';
+  const goodDigest = `SHA-256=${createHash("sha256").update(body).digest("base64")}`;
+  const resolve = () => ({ key: ed.publicKey });
+  const run = async (digest: string) => {
+    const base = `(request-target): post /foo?param=value&pet=dog\ndigest: ${digest}\ndate: Sun, 05 Jan 2014 21:31:40 GMT`;
+    const sig = sign(null, Buffer.from(base), ed.privateKey).toString("base64");
+    const header = `keyId="k",algorithm="hs2019",headers="(request-target) digest date",signature="${sig}"`;
+    const extra: [string, string][] = [];
+    const message = cavageMessage(header, extra, body);
+    (message as unknown as { headers: [string, string][] }).headers = message.headers.map((h) => (h[0] === "Digest" ? ["Digest", digest] : h)) as [string, string][];
+    return verifyRecommendationHttpMessageSignature(message, cavagePolicy({ resolveKey: resolve, requiredComponents: { cavage: ["digest"] } }));
+  };
+  for (const value of ["md5=abc", "MD5=AAAA", "sha=AAAA, unixsum=BBBB", "X=Y"]) assert.equal(reasonOf(await run(value)), "digest_mismatch", value);
+  const ok = await run(goodDigest);
+  assert.equal(ok.verified && ok.bodyBound, true);
+  const mixed = await run(`md5=abc, ${goodDigest}`);
+  assert.equal(mixed.verified && mixed.bodyBound, true);
+});
+
 test("RSA keys need a declared algorithm, and PSS and v1.5 signatures are not interchangeable", async () => {
   const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const pss = signRfc9421({ key: rsa.privateKey, pss: true });
@@ -408,6 +472,15 @@ test("expires is honoured and a signature with no created is refused unless the 
   assert.equal((await verifyRecommendationHttpMessageSignature(noCreated, policy({ requireCreated: false }, resolve))).verified, true);
 });
 
+test("RFC 9421 created and expires that overflow once turned into milliseconds are refused", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const keys = { k1: { key: ed.publicKey } };
+  const hugeCreated = signRfc9421({ key: ed.privateKey, created: 999_999_999_999_999 });
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(hugeCreated), policy({}, keys))), "malformed_signature");
+  const hugeExpires = signRfc9421({ key: ed.privateKey, extraParams: ";expires=999999999999999" });
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(hugeExpires), policy({}, keys))), "malformed_signature");
+});
+
 // --- Nonce and replay --------------------------------------------------------------------------
 
 test("nonce handling: required, consulted only after the signature verifies, and a repeat is refused", async () => {
@@ -437,6 +510,17 @@ test("nonce handling: required, consulted only after the signature verifies, and
 
   // A store that throws counts as a refusal.
   assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(withNonce), policy({ acceptNonce: () => { throw new Error("db down"); } }, resolve))), "replayed");
+
+  // A replay store with no nonce to store is refused, without the store ever being asked.
+  let asked = 0;
+  const counting = { acceptNonce: () => { asked += 1; return true; } };
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(without), policy(counting, resolve))), "missing_nonce");
+  assert.equal(asked, 0);
+  // Not a function is a configuration error, not a silent skip.
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(messageWith(withNonce), policy({ acceptNonce: "yes" as never }, resolve))), "invalid_input");
+  // Cavage has no nonce, so a policy with a store refuses it.
+  const cavageSig = `keyId="Test",algorithm="rsa-sha256",headers="(request-target) host date",signature="${V.cavage.basic}"`;
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(cavageMessage(cavageSig), cavagePolicy({ acceptNonce: () => true }))), "missing_nonce");
 });
 
 // --- Malformed input and bounds ----------------------------------------------------------------
@@ -668,15 +752,60 @@ test("cavage created and expires are only believed when the signature covers the
   const date = "Sun, 05 Jan 2014 21:31:40 GMT";
   const sig = sign(null, Buffer.from(baseText(date)), ed.privateKey).toString("base64");
   // created is in the header but outside the signed bytes. Setting it far into the future must not help.
-  const forgedCreated = `keyId="k",algorithm="hs2019",created=${Math.floor(Date.parse(CAVAGE_NOW) / 1000)},headers="date",signature="${sig}"`;
-  const stale = await verifyRecommendationHttpMessageSignature(cavageMessage(forgedCreated), cavagePolicy({ now: "2014-01-05T23:00:00.000Z", resolveKey: resolve }));
+  // The forged value matches the policy clock, so if it were believed the signature would pass as fresh.
+  const laterNow = "2014-01-05T23:00:00.000Z";
+  const forgedCreated = `keyId="k",algorithm="hs2019",created=${Math.floor(Date.parse(laterNow) / 1000)},headers="date",signature="${sig}"`;
+  const stale = await verifyRecommendationHttpMessageSignature(cavageMessage(forgedCreated), cavagePolicy({ now: laterNow, resolveKey: resolve }));
   assert.equal(reasonOf(stale), "expired");
+  // Same for expires: an uncovered one is not consulted, and a junk one is not even parsed.
+  const forgedExpires = `keyId="k",algorithm="hs2019",expires="abc",headers="date",signature="${sig}"`;
+  assert.equal((await verifyRecommendationHttpMessageSignature(cavageMessage(forgedExpires), cavagePolicy({ resolveKey: resolve }))).verified, true);
   // hs2019 hands the choice to the key. It verifies with Ed25519 and the Date header sets freshness.
   const ok = await verifyRecommendationHttpMessageSignature(cavageMessage(`keyId="k",algorithm="hs2019",headers="date",signature="${sig}"`), cavagePolicy({ resolveKey: resolve }));
   assert.equal(ok.verified && ok.algorithm, "ed25519");
   // Without created and without a covered Date there is nothing to check age against.
   const hostOnly = sign(null, Buffer.from("host: example.com"), ed.privateKey).toString("base64");
   assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(cavageMessage(`keyId="k",algorithm="hs2019",headers="host",signature="${hostOnly}"`), cavagePolicy({ resolveKey: resolve, requiredComponents: { cavage: ["host"] } }))), "missing_created");
+});
+
+test("cavage created and expires must be plain digits, so junk cannot skip the age checks", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const resolve = () => ({ key: ed.publicKey });
+  const nowSec = Math.floor(Date.parse(CAVAGE_NOW) / 1000);
+  const signedWith = (covered: "(created)" | "(expires)", value: string, quoted: boolean) => {
+    const base = `(request-target): post /foo?param=value&pet=dog\n${covered}: ${value}`;
+    const sig = sign(null, Buffer.from(base), ed.privateKey).toString("base64");
+    const shown = quoted ? `"${value}"` : value;
+    return cavageMessage(`keyId="k",algorithm="hs2019",${covered === "(created)" ? "created" : "expires"}=${shown},headers="(request-target) ${covered}",signature="${sig}"`);
+  };
+  const policyFor = (covered: string) => cavagePolicy({ resolveKey: resolve, requiredComponents: { cavage: ["(request-target)", covered] } });
+
+  for (const covered of ["(created)", "(expires)"] as const) {
+    for (const junk of ["abc", "-5", "+5", "1.5", "1e3", "0x10", " 12", "12 ", "", "9".repeat(16), "9".repeat(40)]) {
+      const result = await verifyRecommendationHttpMessageSignature(signedWith(covered, junk, true), policyFor(covered));
+      assert.equal(reasonOf(result), "malformed_signature", `${covered} ${JSON.stringify(junk)}`);
+    }
+  }
+  // 15 digits that still overflow once turned into milliseconds are refused too.
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(signedWith("(created)", "999999999999999", true), policyFor("(created)"))), "malformed_signature");
+
+  // A well-formed old value is still an ordinary expiry, a current one still verifies.
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(signedWith("(created)", "1000", true), policyFor("(created)"))), "expired");
+  const fresh = await verifyRecommendationHttpMessageSignature(signedWith("(created)", String(nowSec), true), policyFor("(created)"));
+  assert.equal(fresh.verified && fresh.created, nowSec);
+  const unquoted = await verifyRecommendationHttpMessageSignature(signedWith("(created)", String(nowSec), false), policyFor("(created)"));
+  assert.equal(unquoted.verified, true);
+  // An expires in the past is refused; one in the future is fine (created comes from the Date header here).
+  const withDate = async (value: string) => {
+    const base = `(request-target): post /foo?param=value&pet=dog\n(expires): ${value}\ndate: Sun, 05 Jan 2014 21:31:40 GMT`;
+    const sig = sign(null, Buffer.from(base), ed.privateKey).toString("base64");
+    return verifyRecommendationHttpMessageSignature(
+      cavageMessage(`keyId="k",algorithm="hs2019",expires="${value}",headers="(request-target) (expires) date",signature="${sig}"`),
+      cavagePolicy({ resolveKey: resolve, requiredComponents: { cavage: ["(request-target)", "(expires)", "date"] } })
+    );
+  };
+  assert.equal(reasonOf(await withDate("1000")), "expired");
+  assert.equal((await withDate(String(nowSec + 60))).verified, true);
 });
 
 test("cavage parameter parsing is strict", async () => {
