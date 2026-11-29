@@ -2,6 +2,13 @@ import { RECOMMENDATION_ACCESS_BASES, RECOMMENDATION_SOURCE_VISIBILITIES } from 
 import { hasUnsafeControlCharacter } from "./control-characters.js";
 import type { RecommendationProtocolSourceReadAuthorization } from "./protocol-source-adapters.js";
 import { normalizeRecommendationSourceAdapterReadRequest } from "./source-adapter.js";
+import type { RecommendationCuratedAccountSetFreshRead } from "./curated-account-set-change-diff.js";
+import {
+  isRecommendationOriginBoundCuratedAccountSetTransport,
+  recommendationOriginBoundTransportClock
+} from "./curated-account-set-origin-transport.js";
+import { mintRecommendationOriginReadReceipt, type RecommendationOriginReadReceipt } from "./origin-read-receipt.js";
+import { PublicJsonFetchError } from "../fetch/public-json-fetcher.js";
 
 export const RECOMMENDATION_CURATED_ACCOUNT_SET_PROVIDERS = [
   "mastodon_collection",
@@ -57,6 +64,26 @@ export interface RecommendationCuratedAccountSetReadInput {
   subjectId: string;
   authorization: RecommendationProtocolSourceReadAuthorization;
   signal?: AbortSignal;
+}
+/** What `readFresh` returns. `receipt` is present only when the read went through the library's own public JSON transport. */
+export interface RecommendationCuratedAccountSetFreshReadResult {
+  fresh: Extract<RecommendationCuratedAccountSetFreshRead, { status: "found" | "not_found" }>;
+  receipt?: RecommendationOriginReadReceipt;
+}
+export interface RecommendationCuratedAccountSetClient {
+  read(input: RecommendationCuratedAccountSetReadInput): Promise<RecommendationCuratedAccountSet>;
+  /**
+   * Same authorization and parsing as `read`, but returns the shape `diffRecommendationCuratedAccountSet`
+   * takes. A set that is there comes back as `found`. A 404 or 410 from the library's own public JSON
+   * transport comes back as `not_found`. Every other failure (transport error, 5xx, timeout, abort,
+   * parse or authorization failure) is thrown. Treat a throw as an unknown read: it says nothing
+   * about the set and must never be turned into `not_found`.
+   *
+   * A receipt is attached only when the transport is one built by
+   * `createRecommendationPublicJsonCuratedAccountSetTransport`. With a transport you wrote, you get the
+   * same read and no receipt, and a 404 from it is thrown, not reported as `not_found`.
+   */
+  readFresh(input: RecommendationCuratedAccountSetReadInput): Promise<RecommendationCuratedAccountSetFreshReadResult>;
 }
 export interface RecommendationMastodonCollectionClientInput {
   baseUrl: string;
@@ -273,22 +300,51 @@ function parsePixelfed(body: unknown, observedAt: string, document: URL): Recomm
   return freeze(result);
 }
 
+function isGone(error: unknown): boolean {
+  return error instanceof PublicJsonFetchError && error.code === "http_status" && (error.status === 404 || error.status === 410);
+}
+
+const RECEIPT_VERIFIER_ID = "public-json-curated-set-transport";
+
 function makeClient(
   url: URL,
   authenticated: boolean,
   transport: RecommendationCuratedAccountSetTransport,
-  parser: (body: unknown, observedAt: string) => RecommendationCuratedAccountSet
-): { read(input: RecommendationCuratedAccountSetReadInput): Promise<RecommendationCuratedAccountSet> } {
+  parser: (body: unknown, observedAt: string) => RecommendationCuratedAccountSet,
+  // What the provider and set id are when the set itself is gone and there is no body to read them from.
+  identity: { provider: RecommendationCuratedAccountSetProvider; setId: string }
+): RecommendationCuratedAccountSetClient {
   if (!record(transport) || typeof transport.get !== "function") throw new TypeError("Invalid curated account set transport.");
+  async function load(input: RecommendationCuratedAccountSetReadInput): Promise<RecommendationCuratedAccountSet> {
+    if (!record(input)) throw new TypeError("Invalid curated account set read input.");
+    const subjectId = text(input.subjectId, MAX_ID, "subject ID");
+    authorize(input.authorization, subjectId, authenticated);
+    const response = await transport.get({ url: url.toString(), requiresAuthentication: authenticated,
+      ...(input.signal === undefined ? {} : { signal: input.signal }) });
+    if (!record(response)) throw new TypeError("Invalid curated account set transport response.");
+    return parser(response.body, date(response.observedAt, "observation timestamp"));
+  }
   return Object.freeze({
-    async read(input) {
-      if (!record(input)) throw new TypeError("Invalid curated account set read input.");
-      const subjectId = text(input.subjectId, MAX_ID, "subject ID");
-      authorize(input.authorization, subjectId, authenticated);
-      const response = await transport.get({ url: url.toString(), requiresAuthentication: authenticated,
-        ...(input.signal === undefined ? {} : { signal: input.signal }) });
-      if (!record(response)) throw new TypeError("Invalid curated account set transport response.");
-      return parser(response.body, date(response.observedAt, "observation timestamp"));
+    read: load,
+    async readFresh(input: RecommendationCuratedAccountSetReadInput) {
+      // Checked on every call: the registry answer for this exact transport object.
+      const originBound = isRecommendationOriginBoundCuratedAccountSetTransport(transport);
+      let set: RecommendationCuratedAccountSet;
+      try {
+        set = await load(input);
+      } catch (error) {
+        const clock = recommendationOriginBoundTransportClock(transport);
+        if (!originBound || clock === undefined || !isGone(error)) throw error;
+        const read = { status: "not_found" as const, provider: identity.provider, setId: identity.setId, observedAt: clock() };
+        const receipt = mintRecommendationOriginReadReceipt({ origin: url.origin, verifiedAt: read.observedAt, verifierId: RECEIPT_VERIFIER_ID, read });
+        return Object.freeze({ fresh: Object.freeze(read), receipt });
+      }
+      const fresh = Object.freeze({ status: "found" as const, set });
+      if (!originBound) return Object.freeze({ fresh });
+      const receipt = mintRecommendationOriginReadReceipt({
+        origin: url.origin, verifiedAt: set.observedAt, verifierId: RECEIPT_VERIFIER_ID, read: fresh
+      });
+      return Object.freeze({ fresh, receipt });
     }
   });
 }
@@ -296,17 +352,23 @@ function makeClient(
 export function createRecommendationMastodonCollectionClient(input: RecommendationMastodonCollectionClientInput) {
   if (!record(input)) throw new TypeError("Invalid Mastodon collection client input.");
   const origin = baseUrl(input.baseUrl);
-  const url = new URL(`/api/v1/collections/${encodeURIComponent(text(input.collectionId, MAX_ID, "collection ID"))}`, origin);
-  return makeClient(url, input.authenticated === true, input.transport, (body, observedAt) => parseMastodon(body, observedAt, origin));
+  const collectionId = text(input.collectionId, MAX_ID, "collection ID");
+  const url = new URL(`/api/v1/collections/${encodeURIComponent(collectionId)}`, origin);
+  return makeClient(url, input.authenticated === true, input.transport, (body, observedAt) => parseMastodon(body, observedAt, origin),
+    { provider: "mastodon_collection", setId: collectionId });
 }
 export function createRecommendationLoopsStarterKitClient(input: RecommendationLoopsStarterKitClientInput) {
   if (!record(input)) throw new TypeError("Invalid Loops starter kit client input.");
   const origin = baseUrl(input.baseUrl);
-  const url = new URL(`/api/v1/starter-kits/details/${encodeURIComponent(text(input.starterKitId, MAX_ID, "starter kit ID"))}`, origin);
-  return makeClient(url, input.authenticatedAccounts === true, input.transport, (body, observedAt) => parseLoops(body, observedAt, origin));
+  const starterKitId = text(input.starterKitId, MAX_ID, "starter kit ID");
+  const url = new URL(`/api/v1/starter-kits/details/${encodeURIComponent(starterKitId)}`, origin);
+  return makeClient(url, input.authenticatedAccounts === true, input.transport, (body, observedAt) => parseLoops(body, observedAt, origin),
+    { provider: "loops_starter_kit", setId: starterKitId });
 }
 export function createRecommendationPixelfedStarterKitClient(input: RecommendationPixelfedStarterKitClientInput) {
   if (!record(input)) throw new TypeError("Invalid Pixelfed starter kit client input.");
   const document = httpsUrl(input.documentUrl, "document URL");
-  return makeClient(document, input.authenticated === true, input.transport, (body, observedAt) => parsePixelfed(body, observedAt, document));
+  return makeClient(document, input.authenticated === true, input.transport, (body, observedAt) => parsePixelfed(body, observedAt, document),
+    // The parser falls back to the document URL when the body has no id.
+    { provider: "pixelfed_starter_kit", setId: document.toString() });
 }
