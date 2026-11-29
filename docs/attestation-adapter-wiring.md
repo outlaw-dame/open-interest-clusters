@@ -30,7 +30,7 @@ Member consent is bound to curated-set provenance when the plan is built. `bindS
 | Curated-set clients: Mastodon Collection, Loops starter kit, Pixelfed starter kit (`activitypub-curated-account-sets.ts`), the curated-set candidate source and `diffRecommendationCuratedAccountSet` | Caller's transport (`RecommendationCuratedAccountSetTransport.get`) | A `RecommendationCuratedAccountSet`, member candidates with `curated_account_set` provenance, plan member consent, and lifecycle events from a diff | Yes. This is the only path that does all three kinds | Origin class, for unauthenticated public reads over a transport the library built itself | Events, member bindings and provenance entries derived from one read | To be built: receipts and derived attestations (design in section 3) |
 | Mastodon public directory source (`mastodon-public-directory-candidate-source.ts`) | Built-in `createPublicJsonFetcher`, one https origin | Candidates with authority `untrusted_hint` | No | Nothing. There is no lifecycle evidence for an attestation to cover | None | Not built, see finding (c) |
 | ActivityPods adapters (`activitypods-live-outbox.ts`, `activitypods-profile-persistence-adapter.ts`, `activitypods-profile-persistence-placement.ts`, `activitypods-resource-authorization.ts`) | Caller's transports | Outbox mutations, profile persistence, grant evidence | No lifecycle events, consent or provenance | Nothing | None | Not built, see finding (c) |
-| App-generated events | None. The app reports a fact it observed | Lifecycle events with no provider fetch behind them | They are lifecycle events, but no provider vouches for them | Only "the app says so" | Per-call `attestations`, new class `app_observed` | To be built (design in finding (e)) |
+| App-generated events | None. The app reports a fact it observed | Lifecycle events with no provider fetch behind them | They are lifecycle events, but no provider vouches for them | Only "the app says so" | Per-call `attestations`, new class `app_observed` | Built: `createRecommendationAppObservedAttestation` (finding (e)) |
 
 ## Findings
 
@@ -42,7 +42,7 @@ Member consent is bound to curated-set provenance when the plan is built. `bindS
 
 **(d) The ATProto label clients are not wired to attest, on purpose.** They return normalized signals for `labeler-signal-policy`. Nothing in the library maps a label to a lifecycle event kind, and the evidence kind enum has no label kind. `createRecommendationAtprotoLabelAttestation` exists for an application that does that mapping itself: it verifies the signature against the labeler's DID document and digests the evidence the application passes. Having the clients attach a signature attestation would mean inventing a label-to-event policy and widening the signal type, so it is not built. Today's hook for an app: verify with `createRecommendationAtprotoLabelAttestation`, build the evidence item, and pass the attestation in `attestations`.
 
-**(e) App-generated events are not provider evidence.** The design is a distinct proof class `app_observed`:
+**(e) App-generated events are not provider evidence.** They get a distinct proof class, `app_observed`, built in `app-observed-attestation.ts`:
 
 - mechanism `app_observed`, ordered below `origin` and `signature`;
 - valid only for kind `lifecycle_event`, never for consent or provenance, which must come from the provider;
