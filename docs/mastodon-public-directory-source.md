@@ -58,6 +58,15 @@ Tested with a fake `fetch` and synthetic responses (no network): header and URL 
 
 Not tested: a live Mastodon instance. The response shapes follow the Mastodon API documentation for `Account` and `Tag` entities, and I have not compared them with a current server release. Servers that disable the directory or trends return an error (typically 404 or 403), which fails the read for that source. `AbortSignal.any` needs Node 20.3 or later (the package declares 20.11).
 
+## Mastodon Collections and 5.0
+
+This page is about the directory and trends endpoints. Mastodon Collections (curated sets of accounts) are read by a different adapter, `activitypub-curated-account-sets`, and the notes here are only to keep the two apart.
+
+- Collections arrived with the Mastodon 4.6.0 REST API, which is what this repo's earlier docs and tests assume. Mastodon 5.0 changes things around it. The 5.0.0-beta.2 notes add collection limits to `/api/v2/instance` (#41680) and fix a missing `featuredCollections` definition in the JSON-LD context (#41728). The 5.0.0-rc.1 notes remove the deprecated collection alpha routes (#41870) and fix the REST API serving a suspended user's collections (#41869).
+- Mastodon's `FEDERATION.md` lists a federated `FeaturedCollection` object with a name limit of 256 and a description (`summary`) limit of 2048. Longer values are truncated. A serialized JSON-LD limit of 1 MB applies to the whole activity.
+- The adapter caps names at 256 and descriptions at 4096, and the 4096 is shared with the Loops and Pixelfed starter kit readers. A Mastodon server that truncates at 2048 can never send more than that, so the looser cap only costs a little extra room and accepts nothing unsafe. I left the constants alone. Splitting the description limit per provider would be a code change that the 5.0 notes do not call for.
+- Whether `/api/v1/collections/:id` and the shape the adapter reads are unchanged on a real 5.0 server is unverified. Nothing here was run against a live server. As of this writing the stable 5.0.0 release could not be confirmed (see [`ld-signatures-assessment.md`](ld-signatures-assessment.md#update-after-mastodon-50)).
+
 ## Extension point (not built)
 
 Category-tag candidates (FEP-2fa1) are not implemented and nothing in the repo models them today. If they are added, the natural place is another provenance kind and a new method on this source. Account candidates currently leave `metadata.tags` empty so a later enrichment step can fill them without changing the candidate id.
