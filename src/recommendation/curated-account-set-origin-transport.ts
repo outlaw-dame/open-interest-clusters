@@ -17,6 +17,11 @@ export interface RecommendationPublicJsonCuratedAccountSetTransportOptions {
   now?: () => Date;
 }
 
+/** The shipped transport. Same as the caller-facing interface, except `get` always returns a promise. */
+export interface RecommendationPublicJsonCuratedAccountSetTransport extends RecommendationCuratedAccountSetTransport {
+  get(input: RecommendationCuratedAccountSetTransportRequest): Promise<RecommendationCuratedAccountSetTransportResponse>;
+}
+
 // Transports built by the function below, mapped to their clock. Only these count as origin bound.
 // An object that looks the same, or a caller transport that wraps one of these, is not in the map,
 // so a read through it never gets a receipt.
@@ -43,7 +48,7 @@ export function recommendationOriginBoundTransportClock(value: unknown): (() => 
  */
 export function createRecommendationPublicJsonCuratedAccountSetTransport(
   options: RecommendationPublicJsonCuratedAccountSetTransportOptions = {}
-): RecommendationCuratedAccountSetTransport {
+): RecommendationPublicJsonCuratedAccountSetTransport {
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw new TypeError("Invalid public JSON curated account set transport options.");
   }
@@ -57,7 +62,7 @@ export function createRecommendationPublicJsonCuratedAccountSetTransport(
     if (!(date instanceof Date) || Number.isNaN(date.getTime())) throw new TypeError("Invalid public JSON curated account set transport clock.");
     return date.toISOString();
   }
-  const transport: RecommendationCuratedAccountSetTransport = Object.freeze({
+  const transport: RecommendationPublicJsonCuratedAccountSetTransport = Object.freeze({
     async get(input: RecommendationCuratedAccountSetTransportRequest): Promise<RecommendationCuratedAccountSetTransportResponse> {
       if (input === null || typeof input !== "object" || typeof input.url !== "string") {
         throw new TypeError("Invalid curated account set transport request.");

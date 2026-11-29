@@ -78,7 +78,10 @@ function provenanceImplied(entry: Record<string, unknown>, snapshot: Recommendat
   if (snapshot.outcome !== "found") return false;
   if (entry.kind !== "curated_account_set" || entry.sourceId !== setSourceId || entry.observedAt !== snapshot.set.observedAt) return false;
   const itemId = entry.sourceItemId;
-  return typeof itemId === "string" && snapshot.set.members.some((member) => member.accountId === itemId && member.accountUri !== undefined && acceptedRows(snapshot.set, itemId, member.accountUri));
+  if (typeof itemId !== "string") return false;
+  const accepted = snapshot.set.members.filter((member) => member.accountUri !== undefined && acceptedRows(snapshot.set, member.accountId, member.accountUri));
+  // The starter pack candidate carries the set's own id here. A member candidate carries its account id.
+  return accepted.length > 0 && (itemId === snapshot.set.id || accepted.some((member) => member.accountId === itemId));
 }
 
 const CLAIMS: Record<string, string> = {

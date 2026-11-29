@@ -55,6 +55,7 @@ export {
 } from "./recommendation/curated-set-read-attestation.js";
 export {
   createRecommendationPublicJsonCuratedAccountSetTransport,
+  type RecommendationPublicJsonCuratedAccountSetTransport,
   type RecommendationPublicJsonCuratedAccountSetTransportOptions
 } from "./recommendation/curated-account-set-origin-transport.js";
 export {

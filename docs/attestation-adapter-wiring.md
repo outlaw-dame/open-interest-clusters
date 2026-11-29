@@ -68,7 +68,7 @@ An attestation is derived for an item only when the receipt's snapshot implies t
 | `member_consent_rejected` | The member is listed as `rejected` |
 | `account_moved`, `account_deleted`, `verification_lost`, `source_disappeared`, `provider_capability_lost` | Not derivable from a set read. No attestation |
 | Member consent (plan member binding) | State `accepted`, same account id and URI, and `consentSetSourceId` and `consentObservedAt` equal to the receipt's |
-| Provenance entry | Kind `curated_account_set`, and `sourceId`, `observedAt` and `sourceItemId` matching an accepted member in the receipt |
+| Provenance entry | Kind `curated_account_set`, `sourceId` and `observedAt` matching the receipt, and `sourceItemId` equal to the set's own id (as on the starter pack candidate) or to an accepted member's account id. The read must list at least one accepted member |
 
 Derivation can never raise strength. Mechanism, authority and `verifiedAt` come from the receipt and never from the caller, and the content digest is computed over the exact item being attested.
 
