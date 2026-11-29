@@ -251,6 +251,15 @@ test("private keys, malformed keys and look-alikes are refused by every provider
   }
 });
 
+test("a public JWK may carry certificate chains and key operations, as the standard allows", async () => {
+  const vector = VECTORS[0] as Vector;
+  const jwk = { ...(vector.jwk as Record<string, string>), kid: "k1", use: "sig", key_ops: ["verify"], x5c: ["A".repeat(2000), "B".repeat(2000)], ext: true };
+  for (const [name, provider] of PROVIDERS) {
+    const key = await provider.importPublicKey({ format: "jwk", jwk });
+    assert.equal(await provider.verifySignature(ED25519, key, vector.data, vector.signature), true, name);
+  }
+});
+
 test("a key imported by one provider cannot be used with another, and a hand-made key does nothing", async () => {
   const vector = VECTORS[0] as Vector;
   const fromNode = await nodeProvider.importPublicKey(inputFor(vector, "jwk") as never);

@@ -136,7 +136,7 @@ export function snapshotCryptoPublicKeyInput(input: unknown): CryptoPublicKeyInp
           copy[name] = member;
         } else if (typeof member === "boolean") {
           copy[name] = member;
-        } else if (Array.isArray(member) && member.length <= 16 && member.every((x) => typeof x === "string" && x.length <= 64)) {
+        } else if (Array.isArray(member) && member.length <= 16 && member.every((x) => typeof x === "string" && x.length <= MAX_JWK_STRING)) {
           copy[name] = [...(member as string[])];
         } else {
           throw new CryptoProviderError("invalid_key");
