@@ -441,6 +441,34 @@ test("a resolved result feeds the whole-repo verifier, and after a key rotation 
   assert.notEqual(before.signingKey.publicKeyMultibase, after.signingKey.publicKeyMultibase);
 });
 
+test("the re-resolve helper reads its input once, so a getter cannot change the DID or callbacks between passes", async () => {
+  const seen: string[] = [];
+  const resolver = createRecommendationAtprotoDidResolver({ fetcherFactory: () => async (url: string) => { seen.push(url); return docFor(ROT_DID); } });
+  let reads = 0;
+  const other = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb";
+  const calls: string[] = [];
+  const input = {
+    resolver,
+    get did() { reads += 1; return reads === 1 ? ROT_DID : other; },
+    get verify() { reads += 1; return () => { calls.push("first"); return "bad"; }; },
+    get shouldReresolve() { reads += 1; return () => true; }
+  };
+  const outcome = await verifyWithRecommendationAtprotoDidReresolve(input as never);
+  assert.equal(outcome.outcome, "completed");
+  // Each field is read exactly once, and both fetches asked about the first DID.
+  assert.equal(reads, 3);
+  assert.ok(seen.every((url) => url.endsWith(ROT_DID)));
+});
+
+test("a custom fetcher that returns very deeply nested JSON cannot make resolve throw a RangeError", async () => {
+  let deep: unknown = {};
+  for (let i = 0; i < 60_000; i += 1) deep = { n: deep };
+  const doc = { ...docFor(ROT_DID), extra: deep };
+  const resolver = createRecommendationAtprotoDidResolver({ fetcherFactory: () => async () => doc });
+  const result = await resolver.resolve(ROT_DID);
+  assert.equal(result.resolved, true);
+});
+
 test("re-resolving once on a signature failure recovers from a rotated key and stops there", async () => {
   const oldKey = signer();
   const newKey = signer();

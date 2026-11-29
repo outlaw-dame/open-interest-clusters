@@ -133,8 +133,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === "object") {
-    for (const child of Object.values(value as object)) deepFreeze(child);
-    Object.freeze(value);
+    // Iterative, because a caller-supplied fetcher can return JSON nested deeper than the stack allows.
+    const stack: object[] = [value as object];
+    for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+      if (Object.isFrozen(next)) continue;
+      Object.freeze(next);
+      for (const child of Object.values(next)) {
+        if (child !== null && typeof child === "object") stack.push(child);
+      }
+    }
   }
   return value;
 }
@@ -354,17 +361,20 @@ export async function verifyWithRecommendationAtprotoDidReresolve<R>(input: {
   shouldReresolve: (result: R) => boolean;
   signal?: AbortSignal;
 }): Promise<RecommendationAtprotoReresolveOutcome<R>> {
-  const request = input.signal === undefined ? undefined : { signal: input.signal };
-  const first = await input.resolver.resolve(input.did, request);
+  // Read every field once, before the first await, so a getter or a mutated options object cannot
+  // change the DID or the callbacks between the two passes.
+  const { resolver, did, verify, shouldReresolve, signal } = input;
+  const request = signal === undefined ? undefined : { signal };
+  const first = await resolver.resolve(did, request);
   if (!first.resolved) return Object.freeze({ outcome: "resolution_failed" as const, resolution: first });
-  const firstResult = await input.verify(first);
-  if (!input.shouldReresolve(firstResult)) {
+  const firstResult = await verify(first);
+  if (!shouldReresolve(firstResult)) {
     return Object.freeze({ outcome: "completed" as const, result: firstResult, resolution: first, reresolved: false });
   }
-  const second = await input.resolver.resolve(input.did, request);
+  const second = await resolver.resolve(did, request);
   if (!second.resolved || second.signingKey.publicKeyMultibase === first.signingKey.publicKeyMultibase) {
     return Object.freeze({ outcome: "completed" as const, result: firstResult, resolution: first, reresolved: false });
   }
-  const secondResult = await input.verify(second);
+  const secondResult = await verify(second);
   return Object.freeze({ outcome: "completed" as const, result: secondResult, resolution: second, reresolved: true });
 }
