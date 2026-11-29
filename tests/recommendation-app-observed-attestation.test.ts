@@ -15,6 +15,8 @@ import {
   diffRecommendationCuratedAccountSet,
   evaluateRecommendationEvidenceAttestation,
   isIssuedRecommendationEvidenceAttestation,
+  normalizeRecommendationEvidenceVerifierOptions,
+  verifyRecommendationEvidence,
   recommendationEvidenceAttestationProof,
   recommendationEvidenceAttestationSourceIds,
   recommendationEvidenceContentDigest,
@@ -371,4 +373,33 @@ test("existing results are unchanged when nothing was app-observed", async () =>
   assert.deepEqual(Object.keys(verified).sort(), ["acceptedEventCount", "evidenceVerification", "excludedCandidateIds", "propagation", "storedEventsNotChecked", "subjectId", "verifiedKinds", "verifierId"]);
   const unverified = await report(undefined, [event]);
   assert.deepEqual(Object.keys(unverified).sort(), ["acceptedEventCount", "evidenceVerification", "excludedCandidateIds", "propagation", "storedEventsNotChecked", "subjectId", "verifiedKinds"]);
+});
+
+test("verifyRecommendationEvidence: one app-observed item among verified ones is partial with no verified kind", async () => {
+  const items = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  const verifier = (lowered: readonly string[]) => normalizeRecommendationEvidenceVerifierOptions({
+    verifier: { id: "mixed", verify: (item: { id: string }) => ({ verified: true, ...(lowered.includes(item.id) ? { appObserved: true } : {}) }) }
+  });
+  const run = (lowered: readonly string[]) => verifyRecommendationEvidence(verifier(lowered), items, "lifecycle_event", SUBJECT, NOW);
+  const mixed = await run(["b"]);
+  assert.equal(mixed.evidenceVerification, "partial");
+  assert.deepEqual(mixed.verifiedKinds, []);
+  assert.equal(mixed.appObservedItems, 1);
+  assert.equal(mixed.verifierId, "mixed");
+  const all = await run(["a", "b", "c"]);
+  assert.equal(all.evidenceVerification, "unverified");
+  assert.equal(all.appObservedItems, 3);
+  const none = await run([]);
+  assert.equal(none.evidenceVerification, "verified");
+  assert.deepEqual(none.verifiedKinds, ["lifecycle_event"]);
+  assert.equal("appObservedItems" in none, false);
+});
+
+test("the evaluator does not apply minimumAuthority to an app_observed attestation, and still checks it for the rest", () => {
+  const attestation = issue();
+  const requirement = {
+    subjectId: SUBJECT, sourceIds: attestation.sourceIds, kind: "lifecycle_event" as const, now: NOW,
+    requiredProof: "app_observed" as const, contentDigest: recommendationEvidenceContentDigest(APP_EVENT)
+  };
+  assert.deepEqual(evaluateRecommendationEvidenceAttestation(attestation, { ...requirement, minimumAuthority: "protocol_native" }), { verified: true });
 });
