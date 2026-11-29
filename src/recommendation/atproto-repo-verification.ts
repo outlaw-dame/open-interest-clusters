@@ -264,7 +264,8 @@ export function verifyRecommendationAtprotoRepo(input: RecommendationAtprotoRepo
         if (parsed.some((p) => atprotoMstKeyHeight(p.path) !== first) || (layer !== undefined && layer !== first)) refuse("depth_mismatch");
         layer = first;
       } else if (layer === undefined) {
-        // A root with no entries is an empty repo if it has no left child. With one, the top of the tree is an empty node.
+        // A root with no entries is an empty repo when it has no left child. With a left child the root is an
+        // empty node above other nodes, which a valid tree never has, so that case is refused below.
         if (node.left === null) return;
         refuse("malformed_tree");
       } else if (node.left === null) {
@@ -312,8 +313,11 @@ export function verifyRecommendationAtprotoRepo(input: RecommendationAtprotoRepo
     // What an attestation for one record binds: where it is, which commit and revision vouch for it, and
     // the record itself, decoded here from the private CAR copy. The whole repo is not part of it.
     const rev = commit.rev;
+    // Built on the first call, so repos that are never attested pay nothing, and later calls are a lookup.
+    let byPath: Map<string, Located> | undefined;
     const select = (path: string): unknown => {
-      const row = rows.find((candidate) => candidate.path === path);
+      byPath ??= new Map(rows.map((candidate) => [candidate.path, candidate]));
+      const row = byPath.get(path);
       if (row === undefined) return undefined;
       return Object.freeze({ proofType: "atproto_repo" as const, did, path: row.path, recordCid: row.cid, rev, commitCid, record: recordOf(row) });
     };

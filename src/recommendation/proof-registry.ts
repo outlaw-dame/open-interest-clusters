@@ -60,8 +60,8 @@ export function verifiedProofMaterialDigest(value: unknown): string | undefined 
 
 /**
  * The digest of the snapshot of the one item at `path`, or undefined if the result is not registered,
- * cannot select, has no such item, or the snapshot cannot be digested. Nothing is cached, so the
- * work for each call stays bounded by one item.
+ * cannot select, has no such item, or the snapshot cannot be digested. Nothing is cached here. Each
+ * `select` does its own lookup, which for a whole repo is one map hit after the first call.
  */
 export function verifiedProofSelectionDigest(value: unknown, path: string): string | undefined {
   if (value === null || typeof value !== "object") return undefined;
