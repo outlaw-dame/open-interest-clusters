@@ -3,8 +3,8 @@ import { hasUnsafeControlCharacter } from "./control-characters.js";
 /**
  * Candidate lifecycle events, starter-pack consent and curated-set provenance all come from the
  * caller and carry no proof. This module is the one place an application can plug in a check
- * that they are real. Nothing in the library verifies protocol proofs (commit or label signatures,
- * HTTP signatures, ACLs) yet, so by default nothing is verified and every result says so.
+ * that they are real. The lifecycle never runs a protocol proof check (commit or label signatures,
+ * HTTP signatures, ACLs) on its own, so by default nothing is verified and every result says so.
  */
 export const RECOMMENDATION_EVIDENCE_KINDS = ["lifecycle_event", "starter_pack_consent", "starter_pack_provenance"] as const;
 export type RecommendationEvidenceKind = typeof RECOMMENDATION_EVIDENCE_KINDS[number];
