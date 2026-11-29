@@ -18,7 +18,8 @@ import { recommendationEvidenceContentDigest } from "./evidence-attestation.js";
 export type RecommendationVerifiedProofType =
   | "http_message_signature"
   | "object_integrity_proof"
-  | "atproto_repo_record";
+  | "atproto_repo_record"
+  | "atproto_repo";
 
 interface Entry {
   material: () => unknown;

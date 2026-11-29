@@ -118,6 +118,20 @@ export type {
   RecommendationAtprotoRepoProofVerified,
   RecommendationAtprotoRepoProofResult
 } from "./recommendation/atproto-repo-proof.js";
+export {
+  DEFAULT_RECOMMENDATION_ATPROTO_REPO_LIMITS,
+  HARD_RECOMMENDATION_ATPROTO_REPO_LIMITS,
+  RECOMMENDATION_ATPROTO_REPO_VERIFICATION_FAILURES,
+  verifyRecommendationAtprotoRepo
+} from "./recommendation/atproto-repo-verification.js";
+export type {
+  RecommendationAtprotoRepoLimits,
+  RecommendationAtprotoRepoRecord,
+  RecommendationAtprotoRepoVerificationFailure,
+  RecommendationAtprotoRepoVerificationInput,
+  RecommendationAtprotoRepoVerificationResult,
+  RecommendationAtprotoRepoVerified
+} from "./recommendation/atproto-repo-verification.js";
 export * from "./recommendation/proof-attestation.js";
 export * from "./recommendation/atproto-query-labels-client.js";
 export * from "./recommendation/atproto-subscribe-labels-client.js";

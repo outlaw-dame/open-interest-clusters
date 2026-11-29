@@ -11,6 +11,7 @@ import {
   type SfItem,
   type SfParameter
 } from "./http-structured-fields.js";
+import { typedArrayByteLength } from "../utils/typed-array-length.js";
 
 // Verifies an HTTP message signature (RFC 9421, or the draft-cavage-12 form Mastodon and most of the
 // fediverse still send) against a key the caller supplies or resolves through an injected function.
@@ -184,9 +185,6 @@ const MAX_URL_CHARS = 8_192;
 const MAX_KEY_ID_CHARS = 2_048;
 const MAX_NONCE_CHARS = 256;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
-// A Uint8Array subclass can override `length` and `byteLength`, so the size check reads the real byte
-// count through the %TypedArray% getter, which no subclass can replace.
-const typedArrayByteLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "byteLength")?.get as (this: Uint8Array) => number;
 const DEFAULT_MAX_AGE_MS = 5 * 60_000;
 const MAX_MAX_AGE_MS = 24 * 60 * 60_000;
 const DEFAULT_CLOCK_SKEW_MS = 60_000;

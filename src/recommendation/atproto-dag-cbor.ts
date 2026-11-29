@@ -288,11 +288,21 @@ function readVarint(bytes: Uint8Array, offset: number): { value: number; end: nu
   }
 }
 
+export interface CarIndex {
+  root: RepoCid;
+  /** Where each block's data sits inside the bytes that were read, keyed by CID string. */
+  ranges: ReadonlyMap<string, { start: number; end: number }>;
+  /** Sections whose CID had already appeared. The hash check makes their bytes identical to the first one's. */
+  duplicateBlocks: number;
+}
+
 /**
- * Reads a CARv1 file with exactly one root. Every block is hashed and compared with its CID, and the
- * file, block count and block size limits are enforced as it is read. Throws DagCborError.
+ * Reads a CARv1 file with exactly one root and records where each block lies without copying any of
+ * them. Every block is hashed and compared with its CID, and the file, block count and block size
+ * limits are enforced as it is read. Throws DagCborError. Callers that go on to read the ranges
+ * should do so from a private copy of the bytes.
  */
-export function readCar(bytes: Uint8Array, limits: CarLimits): ParsedCar {
+export function indexCar(bytes: Uint8Array, limits: CarLimits): CarIndex {
   if (bytes.length > limits.maxCarBytes) fail("car_too_large");
   const header = readVarint(bytes, 0);
   if (header.value === 0 || header.value > 1_024 || header.end + header.value > bytes.length) fail("malformed_car");
@@ -309,8 +319,9 @@ export function readCar(bytes: Uint8Array, limits: CarLimits): ParsedCar {
   if (keys.length !== 2 || map.version !== 1 || !Array.isArray(roots) || roots.length !== 1 || !(roots[0] instanceof RepoCid)) fail("malformed_car");
   const root = (roots as DagCborValue[])[0] as RepoCid;
 
-  const blocks = new Map<string, Uint8Array>();
+  const ranges = new Map<string, { start: number; end: number }>();
   let count = 0;
+  let duplicateBlocks = 0;
   let offset = header.end + header.value;
   while (offset < bytes.length) {
     const section = readVarint(bytes, offset);
@@ -322,10 +333,21 @@ export function readCar(bytes: Uint8Array, limits: CarLimits): ParsedCar {
     } catch {
       return fail("malformed_car");
     }
-    const data = bytes.slice(section.end + CID_BYTES, section.end + section.value);
-    if (!createHash("sha256").update(data).digest().equals(Buffer.from(cid.digest))) fail("block_hash_mismatch");
-    blocks.set(cid.toString(), data);
-    offset = section.end + section.value;
+    const start = section.end + CID_BYTES;
+    const end = section.end + section.value;
+    if (!createHash("sha256").update(bytes.subarray(start, end)).digest().equals(Buffer.from(cid.digest))) fail("block_hash_mismatch");
+    const key = cid.toString();
+    if (ranges.has(key)) duplicateBlocks += 1;
+    else ranges.set(key, { start, end });
+    offset = end;
   }
+  return { root, ranges, duplicateBlocks };
+}
+
+/** Like indexCar, but copies each distinct block out of `bytes`. */
+export function readCar(bytes: Uint8Array, limits: CarLimits): ParsedCar {
+  const { root, ranges } = indexCar(bytes, limits);
+  const blocks = new Map<string, Uint8Array>();
+  for (const [key, { start, end }] of ranges) blocks.set(key, bytes.slice(start, end));
   return { root, blocks };
 }
