@@ -42,7 +42,9 @@ import { typedArrayByteLength } from "../utils/typed-array-length.js";
 // What a verified #commit means: the account's signing key signed the commit in the slice, the event's
 // fields match that commit, every create and update record is in the slice and is what the tree holds
 // at that path, and applying the operations in reverse over the slice's partial tree gives exactly the
-// `prevData` the event names. The operation list is therefore complete and accurate for this commit.
+// `prevData` the event names. `prevData` is not signed, so the operation list is only tied to what the account
+// did in this commit when the caller passes its stored repo state (`continuity: "chained"`). Without that
+// (`"unchained"`) the signed tree is consistent with the operations, nothing more.
 // It does not say the DID document is the current one (the caller resolves it, and per the spec should
 // refresh it and retry once if the signature fails), that the account is active, or that this host is
 // the account's PDS. Those checks belong to the caller; see the checklist in the sync spec.
@@ -665,6 +667,7 @@ export function verifyRecommendationAtprotoFirehoseFrame(input: RecommendationAt
       prevDataCid,
       operations: frozenOps
     });
+    const continuity = state === undefined ? ("unchained" as const) : ("chained" as const);
     return registerVerifiedProofResult(Object.freeze({
       verified: true as const,
       outcome: "verified" as const,
@@ -681,14 +684,14 @@ export function verifyRecommendationAtprotoFirehoseFrame(input: RecommendationAt
       revTime: new Date(slice.revMs).toISOString(),
       eventTime,
       operations: frozenOps,
-      continuity: state === undefined ? ("unchained" as const) : ("chained" as const),
+      continuity,
       nextRepo: Object.freeze({ rev, dataCid }),
       nextStream,
       verifiedAt: nowIso
     }), () => material, (path) => {
       const op = frozenOps.find((candidate) => candidate.path === path);
       if (op === undefined || op.cid === null) return undefined;
-      return Object.freeze({ proofType: "atproto_firehose_commit" as const, did: eventDid, action: op.action, path: op.path, recordCid: op.cid, rev, commitCid, record: op.record });
+      return Object.freeze({ proofType: "atproto_firehose_commit" as const, did: eventDid, action: op.action, continuity, path: op.path, recordCid: op.cid, rev, commitCid, record: op.record });
     });
   } catch (error) {
     return refused(refusalReason(error, RECOMMENDATION_ATPROTO_FIREHOSE_FAILURES) ?? "invalid_input");

@@ -192,11 +192,30 @@ test("an operation of a verified firehose commit is attested with a digest of th
   const issued = createRecommendationProofAttestation({ ...base, proof, select: { path: op.path } });
   assert.ok(issued.issued);
   if (!issued.issued) return;
-  const snapshot = { proofType: "atproto_firehose_commit", did: f.did, action: "update", path: op.path, recordCid: op.cid, rev: f.rev, commitCid: f.expectedCommit, record: op.record };
+  const snapshot = { proofType: "atproto_firehose_commit", did: f.did, action: "update", continuity: "unchained", path: op.path, recordCid: op.cid, rev: f.rev, commitCid: f.expectedCommit, record: op.record };
   assert.equal(issued.attestation.contentDigest, recommendationEvidenceContentDigest(snapshot));
   assert.deepEqual(createRecommendationProofAttestation({ ...base, proof, select: { path: op.path }, evidence: { ...snapshot, action: "create" } }), { issued: false, reason: "evidence_mismatch" });
   assert.equal(createRecommendationProofAttestation({ ...base, proof, select: { path: op.path }, evidence: snapshot }).issued, true);
   assert.deepEqual(createRecommendationProofAttestation({ ...base, proof }), { issued: false, reason: "selection_required" });
+});
+
+test("the attestation of a firehose operation says whether the commit was chained to stored repo state", () => {
+  const f = frameFor("update");
+  const unchained = verifyFrame("update");
+  assert.ok(unchained.verified && unchained.event === "commit" && unchained.continuity === "unchained");
+  if (!unchained.verified || unchained.event !== "commit") return;
+  assert.ok(unchained.since !== null && unchained.prevDataCid !== null);
+  const chained = verifyRecommendationAtprotoFirehoseFrame({
+    frame: frameBytes("update"), did: f.did, didDocument: f.didDocument, now: FRAMES.capturedAt,
+    repo: { rev: unchained.since as string, dataCid: unchained.prevDataCid as string }
+  });
+  assert.ok(chained.verified && chained.event === "commit" && chained.continuity === "chained");
+  if (!chained.verified || chained.event !== "commit") return;
+  const path = unchained.operations[0]!.path;
+  const a = createRecommendationProofAttestation({ ...base, proof: unchained, select: { path } });
+  const b = createRecommendationProofAttestation({ ...base, proof: chained, select: { path } });
+  assert.ok(a.issued && b.issued);
+  if (a.issued && b.issued) assert.notEqual(a.attestation.contentDigest, b.attestation.contentDigest);
 });
 
 test("a firehose commit refuses a path outside the commit and a delete, which holds no record to vouch for", () => {
