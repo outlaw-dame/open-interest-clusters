@@ -350,3 +350,47 @@ test("bad option values are rejected when the fetcher is built", () => {
     assert.throws(() => createPublicJsonFetcher(options), TypeError);
   }
 });
+
+test("by default application/did+ld+json is refused, and the Accept header stays application/json", async () => {
+  const { fetcher, calls } = fetcherFor([new Response("{}", { status: 200, headers: { "content-type": "application/did+ld+json; charset=utf-8" } })]);
+  assert.equal(await codeOf(fetcher(URL_OK, { origin: ORIGIN })), "wrong_content_type");
+  assert.deepEqual(calls[0]?.init.headers, { Accept: "application/json" });
+});
+
+test("additionalContentTypes allows exactly the listed media types and nothing near them", async () => {
+  const allowed = ["application/did+ld+json; charset=utf-8", "Application/DID+LD+JSON", "application/did+ld+json", "application/json"];
+  for (const type of allowed) {
+    const { fetcher } = fetcherFor([new Response('{"ok":true}', { status: 200, headers: { "content-type": type } })], { additionalContentTypes: ["application/did+ld+json"] });
+    assert.deepEqual(await fetcher(URL_OK, { origin: ORIGIN }), { ok: true }, type);
+  }
+  const refused = [
+    "text/html",
+    "text/plain",
+    "application/did+json",
+    "application/did+ld+jsonx",
+    "application/did+ld+json2",
+    "application/did+ld",
+    "application/ld+json",
+    "application/did+ld+json; charset=latin1",
+    "text/html; application/did+ld+json",
+    "text/html;x=application/did+ld+json",
+    "application/*",
+    "*/*",
+    ""
+  ];
+  for (const type of refused) {
+    const headers: Record<string, string> = type === "" ? {} : { "content-type": type };
+    const { fetcher } = fetcherFor([new Response("{}", { status: 200, headers })], { additionalContentTypes: ["application/did+ld+json"] });
+    assert.equal(await codeOf(fetcher(URL_OK, { origin: ORIGIN })), "wrong_content_type", type);
+  }
+});
+
+test("additionalContentTypes is advertised in Accept and checked when the fetcher is built", async () => {
+  const { fetcher, calls } = fetcherFor([json({})], { additionalContentTypes: ["application/did+ld+json", "application/did+json"] });
+  await fetcher(URL_OK, { origin: ORIGIN });
+  assert.deepEqual(calls[0]?.init.headers, { Accept: "application/json, application/did+ld+json, application/did+json" });
+  const bad: unknown[] = ["application/did+ld+json", [""], ["*/*"], ["application/*"], ["Application/Json"], ["text/html; charset=utf-8"], [1], [null], ["a/b", "a/c", "a/d", "a/e", "a/f"], ["application/x y"]];
+  for (const value of bad) {
+    assert.throws(() => createPublicJsonFetcher({ fetchImpl: scripted([]).fetchImpl, additionalContentTypes: value as never }), TypeError, JSON.stringify(value));
+  }
+});

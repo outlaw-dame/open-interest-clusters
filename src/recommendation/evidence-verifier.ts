@@ -3,8 +3,8 @@ import { hasUnsafeControlCharacter } from "./control-characters.js";
 /**
  * Candidate lifecycle events, starter-pack consent and curated-set provenance all come from the
  * caller and carry no proof. This module is the one place an application can plug in a check
- * that they are real. Nothing in the library verifies protocol proofs (commit or label signatures,
- * HTTP signatures, ACLs) yet, so by default nothing is verified and every result says so.
+ * that they are real. The lifecycle never runs a protocol proof check (commit or label signatures,
+ * HTTP signatures, ACLs) on its own, so by default nothing is verified and every result says so.
  */
 export const RECOMMENDATION_EVIDENCE_KINDS = ["lifecycle_event", "starter_pack_consent", "starter_pack_provenance"] as const;
 export type RecommendationEvidenceKind = typeof RECOMMENDATION_EVIDENCE_KINDS[number];
@@ -33,7 +33,7 @@ export interface RecommendationEvidenceVerifierContext {
 }
 
 /**
- * Implemented by the application. Return exactly `{ verified: true }` to accept. Anything else,
+ * Implemented by the application. Return exactly `{ verified: true }` to accept (a result may also carry `appObserved: true`, see below). Anything else,
  * including `{ verified: false }`, a thrown error, a timeout or a malformed value, rejects the evidence.
  * Replay detection (nonce or event ID seen before) belongs here too, because only the verifier knows
  * what its signatures cover.
@@ -41,7 +41,10 @@ export interface RecommendationEvidenceVerifierContext {
 export interface RecommendationEvidenceVerifier {
   /** Short stable name that is reported next to a verified result, such as the name of the check it performs. */
   readonly id: string;
-  verify(evidence: unknown, context: RecommendationEvidenceVerifierContext): Promise<{ verified: boolean }> | { verified: boolean };
+  verify(
+    evidence: unknown,
+    context: RecommendationEvidenceVerifierContext
+  ): Promise<{ verified: boolean; appObserved?: boolean }> | { verified: boolean; appObserved?: boolean };
 }
 
 export interface RecommendationEvidenceVerifierOptions {
@@ -60,9 +63,13 @@ export interface RecommendationEvidenceVerifierOptions {
 
 /**
  * - `verified`: a verifier accepted every item this call used, and at least one item was checked.
- * - `partial`: a verifier accepted what it was asked about, but some events this call used were not
- *   checked (stored events, or events that were already stored). See `storedEventsNotChecked`.
+ * - `partial`: a verifier accepted what it was asked about, but some of what this call used was not
+ *   checked against a provider. Either stored events were relied on (see `storedEventsNotChecked`), or
+ *   some accepted items rested only on `app_observed` attestations (see `appObservedItems`).
  * - `unverified`: nothing was checked, so the evidence is exactly as trustworthy as whoever supplied it.
+ *   This is also the state when every accepted item was only app-observed.
+ *
+ * An item accepted only on an `app_observed` attestation is never counted as verified.
  */
 export type RecommendationEvidenceVerificationState = "verified" | "partial" | "unverified";
 
@@ -73,6 +80,11 @@ export interface RecommendationEvidenceVerification {
   readonly verifiedKinds: readonly RecommendationEvidenceKind[];
   /** Events this call relied on that were not checked here because they came from the event store. */
   readonly storedEventsNotChecked: number;
+  /**
+   * Items accepted only because the app said it observed them (`app_observed` attestations), with no
+   * provider check behind them. Left out when there were none. Those items are not in `verifiedKinds`.
+   */
+  readonly appObservedItems?: number;
 }
 
 export const RECOMMENDATION_EVIDENCE_UNVERIFIED: RecommendationEvidenceVerification = Object.freeze({
@@ -124,7 +136,11 @@ export function normalizeRecommendationEvidenceVerifierOptions(options: unknown)
   });
 }
 
-/** Asks the verifier about one item. Resolves only on an explicit `{ verified: true }`; every other outcome throws. */
+/**
+ * Asks the verifier about one item. Resolves only on an explicit `{ verified: true }`; every other outcome throws.
+ * Resolves to true when the verifier also said `appObserved: true`, which can only lower how the item is labelled.
+ * Any other value of that field is ignored.
+ */
 async function verifyOne(
   configured: NormalizedRecommendationEvidenceVerifier,
   evidence: unknown,
@@ -134,7 +150,7 @@ async function verifyOne(
   timeoutMs: number,
   callSignal: AbortSignal,
   attestations: readonly unknown[] | undefined
-): Promise<void> {
+): Promise<boolean> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onCallAbort: () => void = () => undefined;
@@ -169,6 +185,7 @@ async function verifyOne(
     throw new RecommendationEvidenceVerificationError(kind, "malformed");
   }
   if ((result as { verified: boolean }).verified !== true) throw new RecommendationEvidenceVerificationError(kind, "rejected");
+  return (result as { appObserved?: unknown }).appObserved === true;
 }
 
 /**
@@ -192,6 +209,7 @@ export async function verifyRecommendationEvidence(
   const deadline = Date.now() + configured.totalTimeoutMs;
   let next = 0;
   let failed = false;
+  let appObserved = 0;
   const callController = new AbortController();
   // An outside abort (the caller's hold deadline) fails the call and aborts every verifier still running.
   const onOutsideAbort = () => callController.abort();
@@ -204,7 +222,7 @@ export async function verifyRecommendationEvidence(
       try {
         if (remaining <= 0) throw new RecommendationEvidenceVerificationError(kind, "timeout");
         if (callController.signal.aborted) throw new RecommendationEvidenceVerificationError(kind, "error");
-        await verifyOne(configured, item, kind, subjectId, now, Math.min(configured.timeoutMs, remaining), callController.signal, attestations);
+        if (await verifyOne(configured, item, kind, subjectId, now, Math.min(configured.timeoutMs, remaining), callController.signal, attestations)) appObserved += 1;
       } catch (error) {
         failed = true;
         callController.abort();
@@ -217,30 +235,40 @@ export async function verifyRecommendationEvidence(
   } finally {
     signal?.removeEventListener("abort", onOutsideAbort);
   }
+  // Every item was accepted. Items that rested only on app_observed attestations do not count as verified.
+  if (appObserved === items.length) {
+    return Object.freeze({ ...RECOMMENDATION_EVIDENCE_UNVERIFIED, appObservedItems: appObserved });
+  }
   return Object.freeze({
-    evidenceVerification: "verified" as const,
+    evidenceVerification: appObserved > 0 ? "partial" as const : "verified" as const,
     verifierId: configured.verifier.id,
-    verifiedKinds: Object.freeze([kind]),
-    storedEventsNotChecked: 0
+    verifiedKinds: Object.freeze(appObserved > 0 ? [] : [kind]),
+    storedEventsNotChecked: 0,
+    ...(appObserved > 0 ? { appObservedItems: appObserved } : {})
   });
 }
 
 /**
  * Failures throw, so every kind listed in the result passed. The state is `verified` when something
  * was checked and no stored events were relied on unchecked, `partial` when something was checked but
- * stored events were left out, and `unverified` when nothing was checked.
+ * stored events were left out, and `unverified` when nothing was checked. Items accepted only on
+ * `app_observed` attestations are summed into `appObservedItems`. They are not checked, so they keep
+ * the state at `partial` next to real verification and never allow `verified`.
  */
 export function combineRecommendationEvidenceVerification(
   results: readonly RecommendationEvidenceVerification[],
   storedEventsNotChecked = 0
 ): RecommendationEvidenceVerification {
   const checked = results.filter((result) => result.evidenceVerification !== "unverified");
-  if (checked.length === 0) return Object.freeze({ ...RECOMMENDATION_EVIDENCE_UNVERIFIED, storedEventsNotChecked });
+  const appObserved = results.reduce((sum, result) => sum + (result.appObservedItems ?? 0), 0);
+  const appObservedPart = appObserved > 0 ? { appObservedItems: appObserved } : {};
+  if (checked.length === 0) return Object.freeze({ ...RECOMMENDATION_EVIDENCE_UNVERIFIED, storedEventsNotChecked, ...appObservedPart });
   const kinds = RECOMMENDATION_EVIDENCE_KINDS.filter((kind) => checked.some((result) => result.verifiedKinds.includes(kind)));
   return Object.freeze({
-    evidenceVerification: storedEventsNotChecked > 0 ? "partial" as const : "verified" as const,
+    evidenceVerification: storedEventsNotChecked > 0 || appObserved > 0 ? "partial" as const : "verified" as const,
     verifierId: checked[0]!.verifierId!,
     verifiedKinds: Object.freeze(kinds),
-    storedEventsNotChecked
+    storedEventsNotChecked,
+    ...appObservedPart
   });
 }

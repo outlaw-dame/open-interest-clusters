@@ -34,6 +34,7 @@ export * from "./recommendation/candidate-event-store.js";
 export * from "./recommendation/candidate-lifecycle.js";
 export * from "./recommendation/evidence-verifier.js";
 export * from "./recommendation/evidence-attestation.js";
+export * from "./recommendation/app-observed-attestation.js";
 export * from "./recommendation/onboarding-lifecycle.js";
 export {
   RECOMMENDATION_SUBJECT_LOCK_DEFAULT_TIMEOUT_MS,
@@ -49,6 +50,20 @@ export {
 export * from "./recommendation/profile-persistence-transition.js";
 export * from "./recommendation/curated-account-set-candidate-source.js";
 export * from "./recommendation/curated-account-set-change-diff.js";
+export {
+  deriveRecommendationCuratedSetReadAttestations,
+  type RecommendationCuratedSetReadAttestationInput
+} from "./recommendation/curated-set-read-attestation.js";
+export {
+  createRecommendationPublicJsonCuratedAccountSetTransport,
+  type RecommendationPublicJsonCuratedAccountSetTransport,
+  type RecommendationPublicJsonCuratedAccountSetTransportOptions
+} from "./recommendation/curated-account-set-origin-transport.js";
+export {
+  RECOMMENDATION_ORIGIN_READ_RECEIPT_SCHEMA_VERSION,
+  isIssuedRecommendationOriginReadReceipt,
+  type RecommendationOriginReadReceipt
+} from "./recommendation/origin-read-receipt.js";
 export * from "./recommendation/candidate-eligibility.js";
 export * from "./recommendation/protocol-source-contexts.js";
 export * from "./recommendation/protocol-source-normalizers.js";
@@ -118,6 +133,60 @@ export type {
   RecommendationAtprotoRepoProofVerified,
   RecommendationAtprotoRepoProofResult
 } from "./recommendation/atproto-repo-proof.js";
+export {
+  DEFAULT_RECOMMENDATION_ATPROTO_REPO_LIMITS,
+  HARD_RECOMMENDATION_ATPROTO_REPO_LIMITS,
+  RECOMMENDATION_ATPROTO_REPO_VERIFICATION_FAILURES,
+  verifyRecommendationAtprotoRepo
+} from "./recommendation/atproto-repo-verification.js";
+export type {
+  RecommendationAtprotoRepoLimits,
+  RecommendationAtprotoRepoRecord,
+  RecommendationAtprotoRepoVerificationFailure,
+  RecommendationAtprotoRepoVerificationInput,
+  RecommendationAtprotoRepoVerificationResult,
+  RecommendationAtprotoRepoVerified
+} from "./recommendation/atproto-repo-verification.js";
+export {
+  DEFAULT_RECOMMENDATION_ATPROTO_FIREHOSE_LIMITS,
+  HARD_RECOMMENDATION_ATPROTO_FIREHOSE_LIMITS,
+  RECOMMENDATION_ATPROTO_FIREHOSE_FAILURES,
+  inspectRecommendationAtprotoFirehoseFrame,
+  verifyRecommendationAtprotoFirehoseFrame
+} from "./recommendation/atproto-firehose-verification.js";
+export type {
+  RecommendationAtprotoFirehoseCommitVerified,
+  RecommendationAtprotoFirehoseFailure,
+  RecommendationAtprotoFirehoseInput,
+  RecommendationAtprotoFirehoseInspection,
+  RecommendationAtprotoFirehoseLimits,
+  RecommendationAtprotoFirehoseOperation,
+  RecommendationAtprotoFirehoseRefused,
+  RecommendationAtprotoFirehoseRepoState,
+  RecommendationAtprotoFirehoseResult,
+  RecommendationAtprotoFirehoseShapeOnly,
+  RecommendationAtprotoFirehoseStreamError,
+  RecommendationAtprotoFirehoseStreamState,
+  RecommendationAtprotoFirehoseSyncVerified,
+  RecommendationAtprotoFirehoseUnsupported,
+  RecommendationAtprotoFirehoseUnverifiable
+} from "./recommendation/atproto-firehose-verification.js";
+export {
+  RECOMMENDATION_ATPROTO_DID_RESOLUTION_FAILURES,
+  createRecommendationAtprotoDidResolver,
+  verifyWithRecommendationAtprotoDidReresolve
+} from "./recommendation/atproto-did-resolution.js";
+export type {
+  RecommendationAtprotoDidFetcherFactory,
+  RecommendationAtprotoDidMethod,
+  RecommendationAtprotoDidResolutionFailure,
+  RecommendationAtprotoDidResolutionFailureResult,
+  RecommendationAtprotoDidResolutionResult,
+  RecommendationAtprotoDidResolved,
+  RecommendationAtprotoDidResolver,
+  RecommendationAtprotoDidResolverOptions,
+  RecommendationAtprotoReresolveOutcome
+} from "./recommendation/atproto-did-resolution.js";
 export * from "./recommendation/proof-attestation.js";
 export * from "./recommendation/atproto-query-labels-client.js";
 export * from "./recommendation/atproto-subscribe-labels-client.js";

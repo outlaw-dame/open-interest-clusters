@@ -585,6 +585,15 @@ test("oversized and malformed messages are refused without throwing", async () =
   assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(manyHeaders, policy({}, ED))), "invalid_input");
   const bigBody = { ...good, body: new Uint8Array(8 * 1024 * 1024 + 1) } as RecommendationHttpSignatureMessage;
   assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(bigBody, policy({}, ED))), "invalid_input");
+  // A subclass can report any length it likes. The size check has to look at the real byte count.
+  class LyingBody extends Uint8Array {
+    override get length(): number { return 16; }
+    override get byteLength(): number { return 16; }
+  }
+  const liar = new LyingBody(9 * 1024 * 1024);
+  assert.equal(liar.length, 16);
+  const lyingBody = { ...good, body: liar } as RecommendationHttpSignatureMessage;
+  assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(lyingBody, policy({}, ED))), "invalid_input");
   const longUrl = { ...good, url: `https://example.com/${"a".repeat(9_000)}` } as RecommendationHttpSignatureMessage;
   assert.equal(reasonOf(await verifyRecommendationHttpMessageSignature(longUrl, policy({}, ED))), "invalid_input");
   const hugeInput = { ...good, headers: [["Signature-Input", `sig1=${"(".repeat(9_000)}`], ["Signature", "sig1=:AAAA:"]] } as RecommendationHttpSignatureMessage;

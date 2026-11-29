@@ -1,6 +1,6 @@
 # Phase 9 (proposed): consuming federated categories (FEP-2fa1)
 
-**Status: PROPOSED. This is a design for approval. Nothing here is implemented, and no code, dependency or version change comes with it.**
+**Status: PROPOSED. Design approved by the maintainer; implementation not started. Nothing here is implemented, and no code, dependency or version change comes with it.**
 
 This page proposes a consumer-only Phase 9 built on [FEP-2fa1, Federated Categories](https://codeberg.org/fediverse/fep/raw/branch/main/fep/2fa1/fep-2fa1.md). I read the main branch text, status DRAFT, `dateReceived` 2026-11-04 (tracking issue: [fediverse/fep#974](https://codeberg.org/fediverse/fep/issues/974)). No version number exists, so the details below can change. Where I paraphrase a MUST or SHOULD, check the FEP itself before coding.
 
@@ -132,3 +132,9 @@ Hashtag parsing is untouched. An object with both (as in the LAUTI example) yiel
 4. **Is the label-as-hashtag fallback on by default?** Recommendation: yes, because it only reuses the existing hashtag path and adds no new trust.
 5. **Support SSSOM TSV directly or a simpler JSON table?** Recommendation: a plain JSON table first, SSSOM import later, since SSSOM is only mentioned in an appendix.
 6. **Wait for the FEP to leave DRAFT?** Recommendation: build steps 1 to 3 now, since they are small and isolated. Hold step 4 until the claim shape settles or the doc is re-checked against the FEP.
+
+### Update after Mastodon 5.0
+
+Mastodon's `FEDERATION.md` on main now documents v5.0. It lists `FeaturedCollection` federated Collection objects with limits (name 256 characters, description 2048 characters; see its "Size limits" table). The v5.0.0-beta.2 notes say "Fix missing featuredCollections definition to JSON-LD context" and "Add collection limits to /api/v2/instance". The v5.0.0-rc.1 notes say "Remove deprecated collection alpha routes". The stable `/api/v1/collections/:id` route that this repo uses looks unaffected, but I have not verified that against a running 5.0 server.
+
+Mastodon Collections are a different mechanism from FEP-2fa1 categories. A Collection is a curated set of accounts, while a category classifies objects. Open question 6 and the rest of this design must not conflate the two.
