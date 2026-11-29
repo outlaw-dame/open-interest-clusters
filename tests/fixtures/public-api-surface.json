@@ -250,6 +250,7 @@
     "buildLocalSemanticProfile",
     "buildRecommendationCandidateEventRecord",
     "buildRecommendationOnboardingSignals",
+    "bytesToHex",
     "checkPGliteAnnHealth",
     "checkRecommendationCandidateEventStoreCompareAndSet",
     "classifyRecommendationLabelSemantics",

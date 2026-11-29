@@ -1,4 +1,6 @@
-import { sha256Bytes } from "./hash.js";
+import { bytesToHex, sha256Bytes } from "./hash.js";
+
+export { bytesToHex };
 
 // Synchronous helpers for code that has to stay synchronous: content digests, candidate ids, CID
 // hashing. This file has no static import of a platform module, so a bundler for a browser or a
@@ -38,12 +40,6 @@ export function sha256Sync(data: Uint8Array | string): Uint8Array {
     }
   }
   return sha256Bytes(bytes);
-}
-
-export function bytesToHex(bytes: Uint8Array): string {
-  let out = "";
-  for (const byte of bytes) out += byte.toString(16).padStart(2, "0");
-  return out;
 }
 
 export function sha256HexSync(data: Uint8Array | string): string {

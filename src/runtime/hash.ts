@@ -41,7 +41,7 @@ function utf8Bytes(value: string): number[] {
   return bytes;
 }
 
-function hexFromBytes(bytes: Uint8Array): string {
+export function bytesToHex(bytes: Uint8Array): string {
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -131,7 +131,7 @@ export function sha256Bytes(data: Uint8Array): Uint8Array {
 }
 
 export function sha256Hex(value: string): string {
-  return hexFromBytes(sha256Bytes(Uint8Array.from(utf8Bytes(value))));
+  return bytesToHex(sha256Bytes(Uint8Array.from(utf8Bytes(value))));
 }
 
 export async function sha256HexAsync(value: string): Promise<string> {
@@ -139,7 +139,7 @@ export async function sha256HexAsync(value: string): Promise<string> {
 
   if (subtle !== null) {
     const digest = await subtle.digest("SHA-256", new Uint8Array(utf8Bytes(value)));
-    return hexFromBytes(new Uint8Array(digest));
+    return bytesToHex(new Uint8Array(digest));
   }
 
   return sha256Hex(value);
