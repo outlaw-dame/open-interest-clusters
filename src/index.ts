@@ -156,6 +156,22 @@ export type {
   RecommendationAtprotoFirehoseUnsupported,
   RecommendationAtprotoFirehoseUnverifiable
 } from "./recommendation/atproto-firehose-verification.js";
+export {
+  RECOMMENDATION_ATPROTO_DID_RESOLUTION_FAILURES,
+  createRecommendationAtprotoDidResolver,
+  verifyWithRecommendationAtprotoDidReresolve
+} from "./recommendation/atproto-did-resolution.js";
+export type {
+  RecommendationAtprotoDidFetcherFactory,
+  RecommendationAtprotoDidMethod,
+  RecommendationAtprotoDidResolutionFailure,
+  RecommendationAtprotoDidResolutionFailureResult,
+  RecommendationAtprotoDidResolutionResult,
+  RecommendationAtprotoDidResolved,
+  RecommendationAtprotoDidResolver,
+  RecommendationAtprotoDidResolverOptions,
+  RecommendationAtprotoReresolveOutcome
+} from "./recommendation/atproto-did-resolution.js";
 export * from "./recommendation/proof-attestation.js";
 export * from "./recommendation/atproto-query-labels-client.js";
 export * from "./recommendation/atproto-subscribe-labels-client.js";

@@ -71,6 +71,7 @@
     "RECOMMENDATION_ACTIVITYPUB_NORMALIZED_OBJECT_TYPES",
     "RECOMMENDATION_ACTIVITYPUB_NORMALIZED_UNDO_TYPES",
     "RECOMMENDATION_ACTIVITYPUB_VISIBILITIES",
+    "RECOMMENDATION_ATPROTO_DID_RESOLUTION_FAILURES",
     "RECOMMENDATION_ATPROTO_FIREHOSE_FAILURES",
     "RECOMMENDATION_ATPROTO_LABEL_ATTESTATION_REFUSALS",
     "RECOMMENDATION_ATPROTO_LABEL_PROVENANCES",
@@ -305,6 +306,7 @@
     "createRecommendationActivityPodsPublicOutboxSourceAdapter",
     "createRecommendationActivityPubPublicOutboxSourceAdapter",
     "createRecommendationAtprotoBlocksClient",
+    "createRecommendationAtprotoDidResolver",
     "createRecommendationAtprotoLabelAttestation",
     "createRecommendationAtprotoModerationSuggestion",
     "createRecommendationAtprotoMutedListsClient",
@@ -575,6 +577,7 @@
     "verifyRecommendationEvidence",
     "verifyRecommendationHttpMessageSignature",
     "verifyRecommendationObjectIntegrityProof",
+    "verifyWithRecommendationAtprotoDidReresolve",
     "watchRecommendationActivityPodsOutbox",
     "withRecommendationConsent",
     "writeRecommendationProfileStoreRecord",
@@ -688,6 +691,18 @@
       "mutuals_only",
       "local_only",
       "unknown"
+    ],
+    "RECOMMENDATION_ATPROTO_DID_RESOLUTION_FAILURES": [
+      "invalid_did",
+      "unsupported_method",
+      "did_web_refused",
+      "fetch_failed",
+      "malformed_document",
+      "did_mismatch",
+      "signing_key_missing",
+      "signing_key_unsupported",
+      "pds_missing",
+      "pds_invalid"
     ],
     "RECOMMENDATION_ATPROTO_FIREHOSE_FAILURES": [
       "invalid_input",
