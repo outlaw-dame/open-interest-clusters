@@ -49,6 +49,11 @@ export {
 export * from "./recommendation/profile-persistence-transition.js";
 export * from "./recommendation/curated-account-set-candidate-source.js";
 export * from "./recommendation/curated-account-set-change-diff.js";
+export {
+  RECOMMENDATION_ORIGIN_READ_RECEIPT_SCHEMA_VERSION,
+  isIssuedRecommendationOriginReadReceipt,
+  type RecommendationOriginReadReceipt
+} from "./recommendation/origin-read-receipt.js";
 export * from "./recommendation/candidate-eligibility.js";
 export * from "./recommendation/protocol-source-contexts.js";
 export * from "./recommendation/protocol-source-normalizers.js";
