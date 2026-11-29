@@ -61,6 +61,13 @@ export interface RecommendationCuratedAccountSetReadInput {
   subjectId: string;
   authorization: RecommendationProtocolSourceReadAuthorization;
   signal?: AbortSignal;
+  /**
+   * Pixelfed only, and only used by `readFresh` when the document is gone. A 404 has no body, so the
+   * client cannot learn the set id the document used. Pass the `id` of the set you read earlier so the
+   * not_found read lines up with it in `diffRecommendationCuratedAccountSet`. It defaults to the document
+   * URL, which matches only when the earlier read had no body id. The Mastodon and Loops clients ignore it.
+   */
+  knownSetId?: string;
 }
 /** What `readFresh` returns. `receipt` is present only when the read went through the library's own public JSON transport. */
 export interface RecommendationCuratedAccountSetFreshReadResult {
@@ -309,7 +316,7 @@ function makeClient(
   transport: RecommendationCuratedAccountSetTransport,
   parser: (body: unknown, observedAt: string) => RecommendationCuratedAccountSet,
   // What the provider and set id are when the set itself is gone and there is no body to read them from.
-  identity: { provider: RecommendationCuratedAccountSetProvider; setId: string }
+  identity: { provider: RecommendationCuratedAccountSetProvider; setId: string; callerMaySetId?: boolean }
 ): RecommendationCuratedAccountSetClient {
   if (!record(transport) || typeof transport.get !== "function") throw new TypeError("Invalid curated account set transport.");
   async function load(input: RecommendationCuratedAccountSetReadInput): Promise<RecommendationCuratedAccountSet> {
@@ -331,7 +338,8 @@ function makeClient(
         set = await load(input);
       } catch (error) {
         if (clock === undefined || !isGone(error)) throw error;
-        const read = { status: "not_found" as const, provider: identity.provider, setId: identity.setId, observedAt: clock() };
+        const setId = identity.callerMaySetId === true && input.knownSetId !== undefined ? text(input.knownSetId, MAX_URL, "known set ID") : identity.setId;
+        const read = { status: "not_found" as const, provider: identity.provider, setId, observedAt: clock() };
         const receipt = mintRecommendationOriginReadReceipt({ origin: url.origin, verifiedAt: read.observedAt, verifierId: RECEIPT_VERIFIER_ID, read });
         return Object.freeze({ fresh: Object.freeze(read), receipt });
       }
@@ -365,6 +373,6 @@ export function createRecommendationPixelfedStarterKitClient(input: Recommendati
   if (!record(input)) throw new TypeError("Invalid Pixelfed starter kit client input.");
   const document = httpsUrl(input.documentUrl, "document URL");
   return makeClient(document, input.authenticated === true, input.transport, (body, observedAt) => parsePixelfed(body, observedAt, document),
-    // The parser falls back to the document URL when the body has no id.
-    { provider: "pixelfed_starter_kit", setId: document.toString() });
+    // The parser falls back to the document URL when the body has no id. A body id can only come from the caller.
+    { provider: "pixelfed_starter_kit", setId: document.toString(), callerMaySetId: true });
 }

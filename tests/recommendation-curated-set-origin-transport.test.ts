@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 
 import {
   createRecommendationLoopsStarterKitClient,
+  createRecommendationPixelfedStarterKitClient,
+  diffRecommendationCuratedAccountSet,
   createRecommendationPublicJsonCuratedAccountSetTransport,
   isIssuedRecommendationOriginReadReceipt,
   type RecommendationCuratedAccountSetTransport
@@ -166,4 +168,32 @@ test("readFresh on the Loops client reports not_found with the starter kit id it
   const { fresh, receipt } = await client.readFresh({ subjectId: SUBJECT, authorization: AUTHORIZATION });
   assert.deepEqual(fresh, { status: "not_found", provider: "loops_starter_kit", setId: "kit-9", observedAt: T_FRESH });
   assert.ok(isIssuedRecommendationOriginReadReceipt(receipt));
+});
+
+test("readFresh on the Pixelfed client: a 404 lines up with an earlier set that had a body id when knownSetId is passed", async () => {
+  const documentUrl = "https://pixelfed.example/starter-kits/photo.json";
+  const bodyId = "https://pixelfed.example/starter-kits/photo";
+  const fake = fakeFetch(() => jsonResponse({ id: bodyId, name: "Photo", creator_id: "https://pixelfed.example/u/curator", actions: [] }));
+  const clock = { at: T_PREV };
+  const client = createRecommendationPixelfedStarterKitClient({ documentUrl, transport: originTransport(fake.fetchImpl, clock) });
+  const first = await client.readFresh({ subjectId: SUBJECT, authorization: AUTHORIZATION });
+  assert.ok(first.fresh.status === "found" && first.fresh.set.id === bodyId);
+  const previous = first.fresh.set;
+
+  clock.at = T_FRESH;
+  fake.state.respond = () => new Response("gone", { status: 404 });
+  const plain = await client.readFresh({ subjectId: SUBJECT, authorization: AUTHORIZATION });
+  assert.deepEqual(plain.fresh, { status: "not_found", provider: "pixelfed_starter_kit", setId: documentUrl, observedAt: T_FRESH });
+  const gone = await client.readFresh({ subjectId: SUBJECT, authorization: AUTHORIZATION, knownSetId: previous.id });
+  assert.deepEqual(gone.fresh, { status: "not_found", provider: "pixelfed_starter_kit", setId: bodyId, observedAt: T_FRESH });
+  assert.ok(isIssuedRecommendationOriginReadReceipt(gone.receipt));
+
+  // Without the known id the read is for another set and the diff refuses it.
+  assert.throws(() => diffRecommendationCuratedAccountSet({ subjectId: SUBJECT, previous, fresh: plain.fresh, freshReceipt: plain.receipt! }), /does not match the previous snapshot/u);
+  const report = diffRecommendationCuratedAccountSet({ subjectId: SUBJECT, previous, fresh: gone.fresh, freshReceipt: gone.receipt! });
+  assert.equal(report.outcome, "changed");
+  assert.deepEqual(report.events.map((event) => event.kind), ["set_deleted"]);
+  assert.equal(report.attestations?.length, 1);
+  // A bad known id is refused, and the other clients ignore it.
+  await assert.rejects(client.readFresh({ subjectId: SUBJECT, authorization: AUTHORIZATION, knownSetId: "x".repeat(5_000) }), TypeError);
 });
