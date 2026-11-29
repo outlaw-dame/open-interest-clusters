@@ -50,6 +50,10 @@ export * from "./recommendation/profile-persistence-transition.js";
 export * from "./recommendation/curated-account-set-candidate-source.js";
 export * from "./recommendation/curated-account-set-change-diff.js";
 export {
+  deriveRecommendationCuratedSetReadAttestations,
+  type RecommendationCuratedSetReadAttestationInput
+} from "./recommendation/curated-set-read-attestation.js";
+export {
   createRecommendationPublicJsonCuratedAccountSetTransport,
   type RecommendationPublicJsonCuratedAccountSetTransportOptions
 } from "./recommendation/curated-account-set-origin-transport.js";
