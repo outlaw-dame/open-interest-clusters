@@ -50,7 +50,7 @@ Left off both subpaths on purpose: `createNodeCryptoProvider` and `resolveDefaul
 
 ### What changed in the source to make this possible
 
-All of it is behavior preserving and covered by tests. Existing tests were not edited.
+All of it is behavior preserving and covered by tests. Existing assertions were kept as they were. Two existing test files were touched only to move the shared crawler into a helper (`tests/runtime-crypto-import-graph.test.ts`) and to add the `subpaths` key to the API surface fixture (`tests/public-api-surface.test.ts`).
 
 - `node:timers/promises` is gone from `src/`. `src/utils/abortable-sleep.ts` replaces it with a `setTimeout` based sleep that rejects with the same error shape (`name`, `code: "ABORT_ERR"`, `cause`), clears its timer and removes its listener. The tests compare the shape against Node's own.
 - `Buffer` is gone from `http-structured-fields`, `http-message-signature` and `evidence-attestation`. `src/runtime/bytes.ts` has `utf8Bytes`, `bytesToBase64`, `base64ToBytes` and `bytesEqual`. The base64 decoder is deliberately as lenient as `Buffer.from(x, "base64")`, and was fuzzed against it. Callers that validate strictly still do, before decoding.
@@ -62,7 +62,7 @@ All of it is behavior preserving and covered by tests. Existing tests were not e
 
 ## Measured results
 
-Environment: Node v22.23.4, esbuild 0.28.2 in a scratch directory outside the repository (`/projects/sandbox/_scratch-esbuild`, not in `package.json` or the lockfile, not committed), Bun 1.2.14. Deno is not installed, so nothing ran under Deno.
+Environment: Node v22.23.4, esbuild 0.28.2 in a scratch directory outside the repository (not in `package.json` or the lockfile, not committed), Bun 1.2.14. Deno is not installed, so nothing ran under Deno.
 
 ### The root, still not bundlable
 
@@ -86,7 +86,7 @@ With `--platform=node --metafile`, the root graph has 200 modules and 33 of them
 
 ### A consumer of the subpaths
 
-The package was packed (`pnpm pack`), installed from the tarball into a scratch project with `npm install`, and a 40-line `app.ts` imported the profile store, `normalizeRecommendationInterestSignal`, `hybridScore`, `sha256Bytes`, `bytesToHex`, `createWebCryptoProvider` and `verifyRecommendationHttpMessageSignature` from the two subpaths.
+The package was packed into a tarball with `pnpm pack`, the tarball was added to a scratch project as a `file:` dependency and installed with `npm install`, and a 40-line `app.ts` imported the profile store, `normalizeRecommendationInterestSignal`, `hybridScore`, `sha256Bytes`, `bytesToHex`, `createWebCryptoProvider` and `verifyRecommendationHttpMessageSignature` from the two subpaths.
 
 ```sh
 esbuild app.ts --bundle --platform=browser --format=esm --outfile=bundle.browser.mjs
@@ -144,7 +144,7 @@ The rest of this page is the original audit, unchanged except where noted. Its c
 
 ### What was measured and how
 
-Environment: Node v22.23.4, esbuild 0.28.2 installed in a scratch directory outside the repository (`/tmp/scratch-esbuild`, never added to `package.json` or the lockfile), Bun 1.2.14. Deno is not installed in this environment, so nothing was run under Deno. The package was built with `pnpm build` first so the esbuild runs read the real `dist/` output.
+Environment: Node v22.23.4, esbuild 0.28.2 installed in a scratch directory outside the repository (never added to `package.json` or the lockfile), Bun 1.2.14. Deno is not installed in this environment, so nothing was run under Deno. The package was built with `pnpm build` first so the esbuild runs read the real `dist/` output.
 
 ### Bundling the root entrypoint
 
