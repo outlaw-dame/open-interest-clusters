@@ -124,6 +124,8 @@
     "RECOMMENDATION_EVIDENCE_ATTESTATION_SCHEMA_VERSION",
     "RECOMMENDATION_EVIDENCE_KINDS",
     "RECOMMENDATION_EVIDENCE_UNVERIFIED",
+    "RECOMMENDATION_FEDERATED_CATEGORY_LIMITS",
+    "RECOMMENDATION_FEDERATED_CATEGORY_REFUSAL_REASONS",
     "RECOMMENDATION_FEDIVERSE_DEFAULT_OPT_OUT_TAGS",
     "RECOMMENDATION_GARDEN_FENCE_DOMAIN_BLOCK_LIST",
     "RECOMMENDATION_GLOBAL_CATALOG_ID",
@@ -425,6 +427,7 @@
     "generateRecommendationColdStartCandidates",
     "getAnnProviderCapabilities",
     "getBanditObservationCount",
+    "getFederatedCategoryWikidataId",
     "getRecommendationStateDomainMetadata",
     "getTimeBucket",
     "guardCryptoProvider",
@@ -444,6 +447,8 @@
     "isRecommendationAtprotoLabelExpired",
     "isRecommendationAtprotoLabelTimestamp",
     "isRecommendationCandidateSourceAdapter",
+    "isRecommendationCatalogWikidataId",
+    "isRecommendationFederatedCategoryClaim",
     "isRecommendationInterestSignal",
     "isRecommendationProcessingBoundary",
     "isRecommendationSourceAdapter",
@@ -469,10 +474,13 @@
     "mergeRecommendationCandidateEventEntries",
     "migrateAnnConfigSnapshot",
     "normalizeATProtoSignal",
+    "normalizeActivityPubCategoryTag",
+    "normalizeActivityPubCategoryTags",
     "normalizeActivityPubSignal",
     "normalizeAnnProviderCapabilities",
     "normalizeCanonicalRecommendationEvent",
     "normalizeCanonicalSignal",
+    "normalizeFederatedCategoryIri",
     "normalizeHashtag",
     "normalizeLegacyFollowPackCsv",
     "normalizePgVectorConfig",
@@ -986,7 +994,8 @@
       "provider_discovery",
       "third_party_directory_hint",
       "instance_directory_metadata",
-      "local_catalog"
+      "local_catalog",
+      "public_object_category"
     ],
     "RECOMMENDATION_CANDIDATE_SOURCE_AUTHORITIES": [
       "untrusted_hint",
@@ -1105,6 +1114,17 @@
       "lifecycle_event",
       "starter_pack_consent",
       "starter_pack_provenance"
+    ],
+    "RECOMMENDATION_FEDERATED_CATEGORY_REFUSAL_REASONS": [
+      "not_an_object",
+      "unsupported_type",
+      "invalid_id",
+      "missing_label",
+      "label_map_too_large",
+      "relation_too_large",
+      "duplicate_id",
+      "unreadable",
+      "too_many_tags"
     ],
     "RECOMMENDATION_FEDIVERSE_DEFAULT_OPT_OUT_TAGS": [
       "noai",

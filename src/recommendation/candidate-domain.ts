@@ -55,7 +55,8 @@ export const RECOMMENDATION_CANDIDATE_PROVENANCE_KINDS = [
   "provider_discovery",
   "third_party_directory_hint",
   "instance_directory_metadata",
-  "local_catalog"
+  "local_catalog",
+  "public_object_category"
 ] as const;
 
 export type RecommendationCandidateProvenanceKind =
@@ -295,6 +296,10 @@ export function normalizeRecommendationCandidateProvenance(
 
   if (value.kind === "third_party_directory_hint" && value.trustBoundary !== "third_party") {
     throw new TypeError("Third-party candidate hint must retain third-party trust provenance.");
+  }
+
+  if (value.kind === "public_object_category" && value.trustBoundary === "user_owned") {
+    throw new TypeError("A category claim from a public object is not user-owned provenance.");
   }
 
   const normalized: RecommendationCandidateProvenance = {
