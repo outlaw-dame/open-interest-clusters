@@ -1,4 +1,15 @@
-import { constants, createHash, createPublicKey, KeyObject, timingSafeEqual, verify } from "node:crypto";
+import type { KeyObject } from "node:crypto";
+import { resolveDefaultCryptoProvider } from "../runtime/crypto-provider-default.js";
+import {
+  CryptoProviderError,
+  guardCryptoProvider,
+  type CryptoHashAlgorithm,
+  type CryptoProvider,
+  type CryptoPublicKey,
+  type CryptoPublicKeyInput,
+  type CryptoSignatureAlgorithm
+} from "../runtime/crypto-provider.js";
+import { bytesToHex } from "../runtime/sync-crypto.js";
 import { nonceAccepted } from "./proof-nonce.js";
 import { registerVerifiedProofResult } from "./proof-registry.js";
 import { normalizeStrictRfc3339Timestamp } from "./strict-rfc3339.js";
@@ -15,8 +26,9 @@ import { typedArrayByteLength } from "../utils/typed-array-length.js";
 
 // Verifies an HTTP message signature (RFC 9421, or the draft-cavage-12 form Mastodon and most of the
 // fediverse still send) against a key the caller supplies or resolves through an injected function.
-// It uses only node:crypto. Nothing here makes a network request: fetching the actor document that
-// holds the key, with SSRF limits, is the caller's job. A `verified: true` result means the signature
+// Signature checks go through a CryptoProvider (Node's by default, or one the caller injects).
+// Nothing here makes a network request: fetching the actor document that holds the key, with SSRF
+// limits, is the caller's job. A `verified: true` result means the signature
 // is valid over the covered parts of this message under that key. It does not mean the key belongs to
 // whoever the caller thinks it does; that is what the key resolver has to establish.
 //
@@ -150,6 +162,13 @@ export interface RecommendationHttpSignaturePolicy {
   requireBodyDigest?: boolean;
   /** Smallest RSA modulus in bits. Default 2048. The floor is 1024, for old test vectors only. */
   minRsaModulusBits?: number;
+  /**
+   * What hashes and verifies. Left out, Node callers get the `node:crypto` provider, exactly as before,
+   * and anywhere else the Web Crypto provider is used. Pass `createWebCryptoProvider()` or your own
+   * `CryptoProvider` to choose. A provider that fails, returns the wrong shape or lacks an algorithm
+   * makes the signature fail, never pass.
+   */
+  cryptoProvider?: CryptoProvider;
 }
 
 export interface RecommendationHttpSignatureVerified {
@@ -377,20 +396,25 @@ function componentValue(message: NormalizedMessage, item: SfItem): string {
 // ---------------------------------------------------------------------------------------------
 // Digests
 
-function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && timingSafeEqual(a, b);
+function constantTimeEqual(crypto: CryptoProvider, a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function sha(algorithm: "sha256" | "sha512", body: Uint8Array): Uint8Array {
-  return new Uint8Array(createHash(algorithm).update(body).digest());
+async function sha(crypto: CryptoProvider, algorithm: CryptoHashAlgorithm, body: Uint8Array): Promise<Uint8Array> {
+  try {
+    return await crypto.digest(algorithm, body);
+  } catch {
+    // A provider that cannot hash is not a digest mismatch, but it must never read as a match either.
+    return refuse("invalid_input");
+  }
 }
 
-function sha256Label(data: Uint8Array): string {
-  return `sha256:${createHash("sha256").update(data).digest("hex")}`;
+async function sha256Label(crypto: CryptoProvider, data: Uint8Array): Promise<string> {
+  return `sha256:${bytesToHex(await sha(crypto, "sha-256", data))}`;
 }
 
 /** Checks a Content-Digest (RFC 9530) value against the body. Every known algorithm present must match. */
-function checkContentDigest(value: string, body: Uint8Array): void {
+async function checkContentDigest(crypto: CryptoProvider, value: string, body: Uint8Array): Promise<void> {
   let members: SfDictionaryMember[];
   try {
     members = parseStructuredDictionary(value);
@@ -399,17 +423,17 @@ function checkContentDigest(value: string, body: Uint8Array): void {
   }
   let known = 0;
   for (const member of members) {
-    const algorithm = member.key === "sha-256" ? "sha256" : member.key === "sha-512" ? "sha512" : undefined;
+    const algorithm = member.key === "sha-256" || member.key === "sha-512" ? member.key : undefined;
     if (algorithm === undefined) continue;
     if (member.value.kind !== "bytes") refuse("digest_mismatch");
     known += 1;
-    if (!constantTimeEqual(member.value.kind === "bytes" ? member.value.value : new Uint8Array(), sha(algorithm, body))) refuse("digest_mismatch");
+    if (!constantTimeEqual(crypto, member.value.kind === "bytes" ? member.value.value : new Uint8Array(), await sha(crypto, algorithm, body))) refuse("digest_mismatch");
   }
   if (known === 0) refuse("digest_mismatch");
 }
 
 /** Checks a cavage `Digest` value (`SHA-256=<base64>`). Every known algorithm present must match. */
-function checkLegacyDigest(value: string, body: Uint8Array): void {
+async function checkLegacyDigest(crypto: CryptoProvider, value: string, body: Uint8Array): Promise<void> {
   let known = 0;
   for (const part of value.split(",")) {
     const text = part.trim();
@@ -417,11 +441,11 @@ function checkLegacyDigest(value: string, body: Uint8Array): void {
     if (at < 1) refuse("digest_mismatch");
     const name = text.slice(0, at).toLowerCase();
     const encoded = text.slice(at + 1);
-    const algorithm = name === "sha-256" ? "sha256" : name === "sha-512" ? "sha512" : undefined;
+    const algorithm = name === "sha-256" || name === "sha-512" ? name : undefined;
     if (algorithm === undefined) continue;
     if (!BASE64.test(encoded) || encoded.length % 4 !== 0) refuse("digest_mismatch");
     known += 1;
-    if (!constantTimeEqual(new Uint8Array(Buffer.from(encoded, "base64")), sha(algorithm, body))) refuse("digest_mismatch");
+    if (!constantTimeEqual(crypto, new Uint8Array(Buffer.from(encoded, "base64")), await sha(crypto, algorithm, body))) refuse("digest_mismatch");
   }
   if (known === 0) refuse("digest_mismatch");
 }
@@ -429,71 +453,73 @@ function checkLegacyDigest(value: string, body: Uint8Array): void {
 // ---------------------------------------------------------------------------------------------
 // Keys and signature primitives
 
-function algorithmFor(key: KeyObject): RecommendationHttpSignatureAlgorithm | "rsa" {
-  if (key.asymmetricKeyType === "ed25519") return "ed25519";
-  if (key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1") return "ecdsa-p256-sha256";
-  if (key.asymmetricKeyType === "rsa") return "rsa";
+function algorithmFor(key: CryptoPublicKey): RecommendationHttpSignatureAlgorithm | "rsa" {
+  if (key.type === "ed25519") return "ed25519";
+  if (key.type === "ec" && key.curve === "p256") return "ecdsa-p256-sha256";
+  if (key.type === "rsa") return "rsa";
   return refuse("invalid_key");
 }
 
-function toPublicKey(input: unknown): KeyObject {
-  try {
-    if (typeof input === "string") {
-      // createPublicKey would quietly derive a public key from a private PEM. Refuse those outright.
-      if (input.length > 16_384 || !/^\s*-----BEGIN PUBLIC KEY-----/u.test(input)) return refuse("invalid_key");
-      return createPublicKey(input);
-    }
-    if (input instanceof KeyObject) {
-      if (input.type !== "public") return refuse("invalid_key");
-      return input;
-    }
-    if (input !== null && typeof input === "object" && !Array.isArray(input)) {
-      const jwk = input as Record<string, unknown>;
-      // A JWK with a private member is a private key. Do not accept it.
-      if ("d" in jwk || "p" in jwk || "q" in jwk || "k" in jwk) return refuse("invalid_key");
-      return createPublicKey({ key: jwk as never, format: "jwk" });
-    }
-  } catch (error) {
-    if (error instanceof Refusal) throw error;
+async function toPublicKey(input: unknown, crypto: CryptoProvider): Promise<CryptoPublicKey> {
+  let keyInput: CryptoPublicKeyInput;
+  if (typeof input === "string") {
+    // A private PEM could be turned into its public key by some providers. Refuse those outright.
+    if (input.length > 16_384 || !/^\s*-----BEGIN PUBLIC KEY-----/u.test(input)) return refuse("invalid_key");
+    keyInput = { format: "pem", pem: input };
+  } else if (input !== null && typeof input === "object" && crypto.isNativeKey?.(input) === true) {
+    keyInput = { format: "native", key: input };
+  } else if (input !== null && typeof input === "object" && !Array.isArray(input)) {
+    // The provider layer refuses a JWK with a private member and copies the rest before it awaits anything.
+    keyInput = { format: "jwk", jwk: input as Record<string, unknown> };
+  } else {
     return refuse("invalid_key");
   }
-  return refuse("invalid_key");
+  try {
+    return await crypto.importPublicKey(keyInput);
+  } catch (error) {
+    return refuse(error instanceof CryptoProviderError && error.code === "unsupported" ? "unsupported_algorithm" : "invalid_key");
+  }
 }
 
 interface PreparedKey {
-  key: KeyObject;
+  key: CryptoPublicKey;
   algorithm: RecommendationHttpSignatureAlgorithm;
 }
 
-function prepareKey(resolved: RecommendationHttpSignatureResolvedKey, allowed: ReadonlySet<string>, minRsaBits: number): PreparedKey {
+async function prepareKey(resolved: RecommendationHttpSignatureResolvedKey, allowed: ReadonlySet<string>, minRsaBits: number, crypto: CryptoProvider): Promise<PreparedKey> {
   if (resolved === null || typeof resolved !== "object") refuse("invalid_key");
-  const key = toPublicKey(resolved.key);
+  // The resolver's object belongs to the caller. Read what is needed from it now, before the import below awaits.
+  const claimed = resolved.algorithm;
+  const key = await toPublicKey(resolved.key, crypto);
   const inferred = algorithmFor(key);
   let algorithm: RecommendationHttpSignatureAlgorithm;
   if (inferred === "rsa") {
-    if (resolved.algorithm !== "rsa-pss-sha512" && resolved.algorithm !== "rsa-v1_5-sha256") refuse("algorithm_mismatch");
-    algorithm = resolved.algorithm as RecommendationHttpSignatureAlgorithm;
-    if ((key.asymmetricKeyDetails?.modulusLength ?? 0) < minRsaBits) refuse("weak_key");
+    if (claimed !== "rsa-pss-sha512" && claimed !== "rsa-v1_5-sha256") refuse("algorithm_mismatch");
+    algorithm = claimed as RecommendationHttpSignatureAlgorithm;
+    if ((key.modulusBits ?? 0) < minRsaBits) refuse("weak_key");
   } else {
-    if (resolved.algorithm !== undefined && resolved.algorithm !== inferred) refuse("algorithm_mismatch");
+    if (claimed !== undefined && claimed !== inferred) refuse("algorithm_mismatch");
     algorithm = inferred;
   }
   if (!allowed.has(algorithm)) refuse("unsupported_algorithm");
+  if (!crypto.supportsSignature(signatureScheme(algorithm))) refuse("unsupported_algorithm");
   return { key, algorithm };
 }
 
-function verifyPrimitive(prepared: PreparedKey, data: Uint8Array, signature: Uint8Array): boolean {
+function signatureScheme(algorithm: RecommendationHttpSignatureAlgorithm): CryptoSignatureAlgorithm {
+  switch (algorithm) {
+    case "ed25519": return { name: "ed25519" };
+    case "ecdsa-p256-sha256": return { name: "ecdsa", curve: "p256", hash: "sha-256" };
+    case "rsa-pss-sha512": return { name: "rsa-pss", hash: "sha-512", saltLength: 64 };
+    case "rsa-v1_5-sha256": return { name: "rsa-pkcs1-v1_5", hash: "sha-256" };
+  }
+}
+
+async function verifyPrimitive(crypto: CryptoProvider, prepared: PreparedKey, data: Uint8Array, signature: Uint8Array): Promise<boolean> {
+  // Ed25519 and P-256 signatures are exactly 64 bytes. Anything else is not a signature.
+  if ((prepared.algorithm === "ed25519" || prepared.algorithm === "ecdsa-p256-sha256") && signature.length !== 64) return false;
   try {
-    switch (prepared.algorithm) {
-      case "ed25519":
-        return signature.length === 64 && verify(null, data, prepared.key, signature);
-      case "ecdsa-p256-sha256":
-        return signature.length === 64 && verify("sha256", data, { key: prepared.key, dsaEncoding: "ieee-p1363" }, signature);
-      case "rsa-pss-sha512":
-        return verify("sha512", data, { key: prepared.key, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: 64 }, signature);
-      case "rsa-v1_5-sha256":
-        return verify("sha256", data, { key: prepared.key, padding: constants.RSA_PKCS1_PADDING }, signature);
-    }
+    return await crypto.verifySignature(signatureScheme(prepared.algorithm), prepared.key, data, signature);
   } catch {
     return false;
   }
@@ -513,6 +539,13 @@ interface NormalizedPolicy {
   skewMs: number;
   requireCreated: boolean;
   minRsaBits: number;
+  /** Guarded provider, or undefined to use the default. */
+  crypto: CryptoProvider | undefined;
+  // Read once, up front. The caller's policy object may change while this call is waiting on a key or a store.
+  requireBodyDigest: boolean;
+  requireNonce: boolean;
+  acceptNonce: RecommendationHttpSignaturePolicy["acceptNonce"];
+  resolveKey: RecommendationHttpSignaturePolicy["resolveKey"];
 }
 
 function normalizePolicy(policy: RecommendationHttpSignaturePolicy): NormalizedPolicy {
@@ -545,9 +578,22 @@ function normalizePolicy(policy: RecommendationHttpSignaturePolicy): NormalizedP
   if (!Number.isSafeInteger(minRsaBits) || minRsaBits < FLOOR_MIN_RSA_BITS || minRsaBits > 16_384) refuse("invalid_input");
   if (policy.acceptNonce !== undefined && typeof policy.acceptNonce !== "function") refuse("invalid_input");
   if (policy.label !== undefined && (typeof policy.label !== "string" || policy.label.length > 64)) refuse("invalid_input");
+  let crypto: CryptoProvider | undefined;
+  if (policy.cryptoProvider !== undefined) {
+    try {
+      crypto = guardCryptoProvider(policy.cryptoProvider);
+    } catch {
+      return refuse("invalid_input");
+    }
+  }
+  const resolveKey = policy.resolveKey;
   return {
     nowMs: Date.parse(nowIso), nowIso, standards, required, algorithms: new Set(algorithms),
-    label: policy.label, maxAgeMs, skewMs, requireCreated: policy.requireCreated ?? true, minRsaBits
+    label: policy.label, maxAgeMs, skewMs, requireCreated: policy.requireCreated ?? true, minRsaBits, crypto,
+    requireBodyDigest: policy.requireBodyDigest === true,
+    requireNonce: policy.requireNonce === true,
+    acceptNonce: policy.acceptNonce,
+    resolveKey: (request) => resolveKey.call(policy, request)
   };
 }
 
@@ -617,7 +663,7 @@ interface Candidate {
   bodySha256: string | undefined;
 }
 
-function buildRfc9421(message: NormalizedMessage, policy: NormalizedPolicy): Candidate {
+async function buildRfc9421(message: NormalizedMessage, policy: NormalizedPolicy, crypto: CryptoProvider): Promise<Candidate> {
   assertNoDuplicate(message, "signature");
   assertNoDuplicate(message, "signature-input");
   const inputHeader = singleHeader(message, "signature-input");
@@ -672,8 +718,8 @@ function buildRfc9421(message: NormalizedMessage, policy: NormalizedPolicy): Can
   let bodySha256: string | undefined;
   if (covered.includes("content-digest")) {
     if (message.body !== undefined) {
-      checkContentDigest(singleHeader(message, "content-digest"), message.body);
-      bodySha256 = sha256Label(message.body);
+      await checkContentDigest(crypto, singleHeader(message, "content-digest"), message.body);
+      bodySha256 = await sha256Label(crypto, message.body);
     }
   }
   return {
@@ -735,7 +781,7 @@ function parseCavageParams(text: string): CavageParams {
   return out as CavageParams;
 }
 
-function buildCavage(message: NormalizedMessage): Candidate {
+async function buildCavage(message: NormalizedMessage, crypto: CryptoProvider): Promise<Candidate> {
   if (message.kind !== "request") refuse("unsupported_standard");
   assertNoDuplicate(message, "signature");
   const header = message.headers.has("signature") ? singleHeader(message, "signature") : refuse("no_signature");
@@ -773,8 +819,8 @@ function buildCavage(message: NormalizedMessage): Candidate {
         if (Number.isFinite(ms) && new Date(ms).toUTCString() === value) dateMs = ms;
       }
       if (name === "digest" && message.body !== undefined) {
-        checkLegacyDigest(value, message.body);
-        bodySha256 = sha256Label(message.body);
+        await checkLegacyDigest(crypto, value, message.body);
+        bodySha256 = await sha256Label(crypto, message.body);
       }
     }
   }
@@ -815,7 +861,13 @@ export async function verifyRecommendationHttpMessageSignature(
     const m = normalizeMessage(message);
     const standard: RecommendationHttpSignatureStandard = m.headers.has("signature-input") ? "rfc9421" : "cavage";
     if (!p.standards.has(standard)) refuse("unsupported_standard");
-    const candidate = standard === "rfc9421" ? buildRfc9421(m, p) : buildCavage(m);
+    let crypto: CryptoProvider;
+    try {
+      crypto = p.crypto ?? await resolveDefaultCryptoProvider();
+    } catch {
+      return refuse("invalid_input");
+    }
+    const candidate = standard === "rfc9421" ? await buildRfc9421(m, p, crypto) : await buildCavage(m, crypto);
 
     assertRequired(candidate.covered, p.required[standard] as readonly string[]);
     if (standard === "rfc9421") {
@@ -824,14 +876,14 @@ export async function verifyRecommendationHttpMessageSignature(
     } else {
       checkFreshness(p, candidate.created, candidate.expires, candidate.dateMs);
     }
-    if (policy.requireBodyDigest === true && candidate.bodySha256 === undefined) refuse("body_not_bound");
+    if (p.requireBodyDigest && candidate.bodySha256 === undefined) refuse("body_not_bound");
     // A replay store only helps when there is a nonce to put in it. If the caller gave us one, a
     // signature without a nonce is refused, otherwise it would skip the store and replay freely.
-    if ((policy.requireNonce === true || policy.acceptNonce !== undefined) && candidate.nonce === undefined) refuse("missing_nonce");
+    if ((p.requireNonce || p.acceptNonce !== undefined) && candidate.nonce === undefined) refuse("missing_nonce");
 
     let resolved: RecommendationHttpSignatureResolvedKey | undefined;
     try {
-      resolved = await policy.resolveKey({
+      resolved = await p.resolveKey({
         keyId: candidate.keyId,
         standard,
         ...(candidate.claimedAlgorithm === undefined ? {} : { claimedAlgorithm: candidate.claimedAlgorithm })
@@ -840,13 +892,13 @@ export async function verifyRecommendationHttpMessageSignature(
       return refuseResult("key_resolution_failed");
     }
     if (resolved === undefined) refuse("key_not_found");
-    const prepared = prepareKey(resolved as RecommendationHttpSignatureResolvedKey, p.algorithms, p.minRsaBits);
+    const prepared = await prepareKey(resolved as RecommendationHttpSignatureResolvedKey, p.algorithms, p.minRsaBits, crypto);
     claimedAlgorithmAgrees(candidate, prepared.algorithm);
 
-    if (!verifyPrimitive(prepared, candidate.base, candidate.signature)) refuse("signature_mismatch");
+    if (!(await verifyPrimitive(crypto, prepared, candidate.base, candidate.signature))) refuse("signature_mismatch");
 
-    if (candidate.nonce !== undefined && policy.acceptNonce !== undefined) {
-      const fresh = await nonceAccepted(policy.acceptNonce, {
+    if (candidate.nonce !== undefined && p.acceptNonce !== undefined) {
+      const fresh = await nonceAccepted(p.acceptNonce, {
         keyId: candidate.keyId,
         nonce: candidate.nonce,
         ...(candidate.created === undefined ? {} : { created: candidate.created })
@@ -854,7 +906,7 @@ export async function verifyRecommendationHttpMessageSignature(
       if (!fresh) refuse("replayed");
     }
 
-    const signatureBaseSha256 = sha256Label(candidate.base);
+    const signatureBaseSha256 = await sha256Label(crypto, candidate.base);
     const result = Object.freeze({
       verified: true as const,
       proofType: "http_message_signature" as const,

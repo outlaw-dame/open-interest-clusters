@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256HexSync } from "../runtime/sync-crypto.js";
 import { CODEC_DAG_CBOR, DEFAULT_CAR_LIMITS, RepoCid, decodeDagCbor, indexCar, type CarLimits } from "./atproto-dag-cbor.js";
 import type { AtprotoKeyType } from "./atproto-multikey.js";
 import {
@@ -230,7 +230,6 @@ export function verifyRecommendationAtprotoRepo(input: RecommendationAtprotoRepo
     const referenced = new Set<string>([index.root.toString()]);
     const nodes = new Set<string>();
     const located: Located[] = [];
-    const digest = createHash("sha256");
     let last: Uint8Array | undefined;
 
     const visitRecord = (path: string, collection: string, rkey: string, cid: RepoCid): void => {
@@ -243,7 +242,6 @@ export function verifyRecommendationAtprotoRepo(input: RecommendationAtprotoRepo
       const text = cid.toString();
       referenced.add(text);
       located.push({ path, collection, rkey, cid: text });
-      digest.update(`${path}\n${text}\n`);
     };
 
     const walk = (cid: RepoCid, expectedLayer: number | undefined, depth: number): void => {
@@ -292,7 +290,7 @@ export function verifyRecommendationAtprotoRepo(input: RecommendationAtprotoRepo
 
     const commitCid = index.root.toString();
     const dataCid = commit.data.toString();
-    const recordsDigest = digest.digest("hex");
+    const recordsDigest = sha256HexSync(located.map((l) => `${l.path}\n${l.cid}\n`).join(""));
     const rows = Object.freeze(located.map((l) => Object.freeze(l)));
     const ranges = index.ranges;
     // The material is made now from strings captured above. It holds nothing from `input`, and not the CAR.

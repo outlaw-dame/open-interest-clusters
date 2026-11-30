@@ -41,7 +41,7 @@ function utf8Bytes(value: string): number[] {
   return bytes;
 }
 
-function hexFromBytes(bytes: Uint8Array): string {
+export function bytesToHex(bytes: Uint8Array): string {
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -50,10 +50,23 @@ function webCryptoSubtle(): SubtleCrypto | null {
   return subtle !== undefined && typeof subtle.digest === "function" ? subtle : null;
 }
 
-export function sha256Hex(value: string): string {
-  const bytes = utf8Bytes(value);
-  const bitLength = bytes.length * 8;
-  const words = new Array<number>(64).fill(0);
+/**
+ * SHA-256 over raw bytes, in plain JavaScript. It is synchronous and needs no platform crypto, so it
+ * works in a browser, a worker or Node alike. Node's own hash is faster for large inputs; the core uses
+ * that when it can find it and falls back to this.
+ */
+export function sha256Bytes(data: Uint8Array): Uint8Array {
+  const length = data.length;
+  const bitLength = length * 8;
+  // Message, 0x80, zero padding, then the 64-bit big-endian bit length, rounded up to whole 64-byte blocks.
+  const padded = new Uint8Array(Math.ceil((length + 9) / 64) * 64);
+  padded.set(data);
+  padded[length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(padded.length - 8, Math.floor(bitLength / 0x100000000));
+  view.setUint32(padded.length - 4, bitLength >>> 0);
+
+  const words = new Uint32Array(64);
   let h0 = 0x6a09e667;
   let h1 = 0xbb67ae85;
   let h2 = 0x3c6ef372;
@@ -63,36 +76,15 @@ export function sha256Hex(value: string): string {
   let h6 = 0x1f83d9ab;
   let h7 = 0x5be0cd19;
 
-  bytes.push(0x80);
-  while ((bytes.length % 64) !== 56) bytes.push(0);
-
-  const high = Math.floor(bitLength / 0x100000000);
-  const low = bitLength >>> 0;
-  bytes.push(
-    (high >>> 24) & 0xff,
-    (high >>> 16) & 0xff,
-    (high >>> 8) & 0xff,
-    high & 0xff,
-    (low >>> 24) & 0xff,
-    (low >>> 16) & 0xff,
-    (low >>> 8) & 0xff,
-    low & 0xff
-  );
-
-  for (let offset = 0; offset < bytes.length; offset += 64) {
-    for (let index = 0; index < 16; index += 1) {
-      const cursor = offset + index * 4;
-      words[index] =
-        ((bytes[cursor] ?? 0) << 24) |
-        ((bytes[cursor + 1] ?? 0) << 16) |
-        ((bytes[cursor + 2] ?? 0) << 8) |
-        (bytes[cursor + 3] ?? 0);
-    }
+  for (let offset = 0; offset < padded.length; offset += 64) {
+    for (let index = 0; index < 16; index += 1) words[index] = view.getUint32(offset + index * 4);
 
     for (let index = 16; index < 64; index += 1) {
-      const s0 = rightRotate(words[index - 15] ?? 0, 7) ^ rightRotate(words[index - 15] ?? 0, 18) ^ ((words[index - 15] ?? 0) >>> 3);
-      const s1 = rightRotate(words[index - 2] ?? 0, 17) ^ rightRotate(words[index - 2] ?? 0, 19) ^ ((words[index - 2] ?? 0) >>> 10);
-      words[index] = ((words[index - 16] ?? 0) + s0 + (words[index - 7] ?? 0) + s1) >>> 0;
+      const w15 = words[index - 15] as number;
+      const w2 = words[index - 2] as number;
+      const s0 = rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3);
+      const s1 = rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10);
+      words[index] = ((words[index - 16] as number) + s0 + (words[index - 7] as number) + s1) >>> 0;
     }
 
     let a = h0;
@@ -107,7 +99,7 @@ export function sha256Hex(value: string): string {
     for (let index = 0; index < 64; index += 1) {
       const s1 = rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25);
       const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + s1 + ch + (SHA256_K[index] ?? 0) + (words[index] ?? 0)) >>> 0;
+      const temp1 = (h + s1 + ch + (SHA256_K[index] as number) + (words[index] as number)) >>> 0;
       const s0 = rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22);
       const maj = (a & b) ^ (a & c) ^ (b & c);
       const temp2 = (s0 + maj) >>> 0;
@@ -132,7 +124,14 @@ export function sha256Hex(value: string): string {
     h7 = (h7 + h) >>> 0;
   }
 
-  return [h0, h1, h2, h3, h4, h5, h6, h7].map((word) => word.toString(16).padStart(8, "0")).join("");
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  [h0, h1, h2, h3, h4, h5, h6, h7].forEach((word, index) => outView.setUint32(index * 4, word));
+  return out;
+}
+
+export function sha256Hex(value: string): string {
+  return bytesToHex(sha256Bytes(Uint8Array.from(utf8Bytes(value))));
 }
 
 export async function sha256HexAsync(value: string): Promise<string> {
@@ -140,7 +139,7 @@ export async function sha256HexAsync(value: string): Promise<string> {
 
   if (subtle !== null) {
     const digest = await subtle.digest("SHA-256", new Uint8Array(utf8Bytes(value)));
-    return hexFromBytes(new Uint8Array(digest));
+    return bytesToHex(new Uint8Array(digest));
   }
 
   return sha256Hex(value);

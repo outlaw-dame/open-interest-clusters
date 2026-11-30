@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256HexSync } from "../runtime/sync-crypto.js";
 
 import type { InterestCluster, InterestClusterDataset } from "../types/schema.js";
 import { clusterToEmbeddingText, type EmbeddingTextOptions } from "./text.js";
@@ -30,7 +30,7 @@ export interface DirtyClusterOptions {
 const MAX_DIRTY_CLUSTERS = 10_000;
 
 export function hashEmbeddingText(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
+  return sha256HexSync(text);
 }
 
 export function buildEmbeddingManifest(

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUuid } from "../runtime/sync-crypto.js";
 
 import type { UnifiedSignal, SignalKind, SignalVisibility } from "./types.js";
 
@@ -44,7 +44,7 @@ export function normalizeActivityPubSignal(input: Record<string, unknown>): Unif
     : [];
 
   return {
-    id: String(input.id ?? randomUUID()),
+    id: String(input.id ?? randomUuid()),
     kind: inferKind(
       typeof input.type === "string" ? input.type : undefined,
       typeof object?.type === "string" ? object.type : undefined

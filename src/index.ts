@@ -20,6 +20,21 @@ export * from "./embedding/retrieval.js";
 export * from "./embedding/serialization.js";
 export * from "./embedding/refresh.js";
 export * from "./runtime/hash.js";
+export {
+  CryptoProviderError,
+  guardCryptoProvider,
+  type CryptoEcdsaCurve,
+  type CryptoHashAlgorithm,
+  type CryptoMaybePromise,
+  type CryptoProvider,
+  type CryptoProviderErrorCode,
+  type CryptoPublicKey,
+  type CryptoPublicKeyInput,
+  type CryptoSignatureAlgorithm
+} from "./runtime/crypto-provider.js";
+export { createNodeCryptoProvider } from "./runtime/crypto-provider-node.js";
+export { createWebCryptoProvider, type WebCryptoProviderOptions } from "./runtime/crypto-provider-webcrypto.js";
+export { resolveDefaultCryptoProvider } from "./runtime/crypto-provider-default.js";
 export * from "./recommendation/consent.js";
 export * from "./recommendation/consent-enforcement.js";
 export * from "./recommendation/source-adapter.js";
