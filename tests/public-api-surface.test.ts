@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import * as api from "../src/index.js";
+import * as portable from "../src/portable.js";
+import * as cryptoProviderEntry from "../src/crypto-provider-entry.js";
 import type {
   RecommendationCandidateEventRecord,
   RecommendationCandidatePlanAssessment,
@@ -113,14 +115,23 @@ void handWrittenLifecycle; void handBuiltReport; void handBuiltAssessment;
 // then review the fixture diff and commit it together with the change.
 const FIXTURE_URL = new URL("../../tests/fixtures/public-api-surface.json", import.meta.url);
 
-function currentSurface(): { exports: string[]; lists: Record<string, unknown[]> } {
+// Package subpaths ("./portable" and friends) pinned by name. Each is also checked against the root in
+// tests/portable-subpaths.test.ts.
+const SUBPATH_MODULES: Record<string, object> = {
+  "./portable": portable,
+  "./crypto-provider": cryptoProviderEntry
+};
+
+function currentSurface(): { exports: string[]; lists: Record<string, unknown[]>; subpaths: Record<string, string[]> } {
+  const subpaths: Record<string, string[]> = {};
+  for (const [key, module] of Object.entries(SUBPATH_MODULES)) subpaths[key] = Object.keys(module).sort();
   const names = Object.keys(api).sort();
   const lists: Record<string, unknown[]> = {};
   for (const name of names) {
     const value = (api as Record<string, unknown>)[name];
     if (/^[A-Z][A-Z0-9_]+$/u.test(name) && Array.isArray(value)) lists[name] = [...value];
   }
-  return { exports: names, lists };
+  return { exports: names, lists, subpaths };
 }
 
 // The update switch skips the comparison, so it must never be able to pass quietly in CI.
@@ -143,6 +154,8 @@ test("public API surface matches the checked-in snapshot", () => {
   const removed = expected.exports.filter((name) => !actual.exports.includes(name));
   assert.deepEqual({ added, removed }, { added: [], removed: [] },
     "Exports changed. If this is intended, regenerate tests/fixtures/public-api-surface.json (see the comment in this test).");
+  assert.deepEqual(actual.subpaths, expected.subpaths,
+    "A package subpath's export list changed. If this is intended, regenerate tests/fixtures/public-api-surface.json (see the comment in this test).");
   assert.deepEqual(actual.lists, expected.lists,
     "An exported list (reasons, domains, kinds, capabilities...) changed. Lists are open unions, so check consumers need a default case, then regenerate the fixture.");
 });

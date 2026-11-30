@@ -83,17 +83,36 @@ if (exportObject === undefined || exportObject === null || typeof exportObject !
   throw new Error("Invalid exports field in package.json.");
 }
 
+const codeSubpaths = [];
 for (const [exportKey, exportValue] of Object.entries(exportObject)) {
   if (exportKey === ".") {
     continue;
   }
 
   const targets = collectExportPathTargets(exportValue, exportKey);
-  for (const target of targets) {
-    assertRelativeFilePath(target.value, target.label);
+  const resolvedTargets = targets.map((target) => ({ ...target, ...assertRelativeFilePath(target.value, target.label) }));
+
+  // A code subpath (an object with conditions, like ".") needs both a types file and an import file,
+  // and in the full check the import file must load and export something.
+  if (typeof exportValue === "object") {
+    const importTarget = resolvedTargets.find((target) => target.label.endsWith(".import"));
+    const typesTarget = resolvedTargets.find((target) => target.label.endsWith(".types"));
+    if (importTarget === undefined || typesTarget === undefined) {
+      throw new Error(`Invalid exports['${exportKey}'] in package.json: expected both import and types.`);
+    }
+    if (!metadataOnly) {
+      const loaded = await import(pathToFileURL(importTarget.resolved).href);
+      if (Object.keys(loaded).length === 0) {
+        throw new Error(`exports['${exportKey}'].import loads but exports nothing: ${importTarget.value}`);
+      }
+      codeSubpaths.push(exportKey);
+    }
   }
 }
 
 console.log(metadataOnly ? "Verified package entrypoint metadata:" : "Verified package entrypoints:");
 console.log(`- main: ${mainEntry.value}`);
 console.log(`- types: ${typesEntry.value}`);
+for (const subpath of codeSubpaths) {
+  console.log(`- subpath: ${subpath}`);
+}
