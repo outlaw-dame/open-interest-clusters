@@ -1,3 +1,4 @@
+import { bytesToBase64, utf8Bytes } from "../runtime/bytes.js";
 import { sha256HexSync, timingSafeEqualBytes } from "../runtime/sync-crypto.js";
 import { hasUnsafeControlCharacter } from "./control-characters.js";
 import {
@@ -138,7 +139,7 @@ function canonicalize(value: unknown, depth: number, budget: { nodes: number }):
     if (!Number.isFinite(value)) throw new TypeError("Evidence holds a number that cannot be digested.");
     return JSON.stringify(Object.is(value, -0) ? 0 : value);
   }
-  if (value instanceof Uint8Array) return `bytes(${JSON.stringify(Buffer.from(value).toString("base64"))})`;
+  if (value instanceof Uint8Array) return `bytes(${JSON.stringify(bytesToBase64(value))})`;
   if (Array.isArray(value)) {
     const parts: string[] = [];
     for (let index = 0; index < value.length; index += 1) {
@@ -172,7 +173,7 @@ function canonicalize(value: unknown, depth: number, budget: { nodes: number }):
  */
 export function recommendationEvidenceContentDigest(value: unknown): string {
   const encoded = canonicalize(value, 0, { nodes: 0 });
-  if (Buffer.byteLength(encoded, "utf8") > MAX_CANONICAL_BYTES) throw new TypeError("Evidence is too large to digest.");
+  if (utf8Bytes(encoded).length > MAX_CANONICAL_BYTES) throw new TypeError("Evidence is too large to digest.");
   return `sha256:${sha256HexSync(encoded)}`;
 }
 
