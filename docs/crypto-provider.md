@@ -16,7 +16,9 @@ This page covers the injectable `CryptoProvider`, what moved off `node:crypto` b
 | Object integrity proof (`verifyRecommendationObjectIntegrityProof`) on a provider | Not built. The function is already async, so it fits. It needs the Ed25519 multikey import split from `atproto-multikey.ts`. See [Next steps](#next-steps). |
 | ATProto label, repo, record proof and firehose verification without `node:crypto` | Not built. Their public functions are synchronous. See [The constraint](#the-constraint-synchronous-callers-and-asynchronous-web-crypto). |
 | secp256k1 or ML-DSA in a browser | Not built. Interface only: [Optional providers](#optional-providers-interface-only). |
-| A browser-clean root entrypoint | Not achieved. 17 unresolved imports remain, 4 of them `node:crypto`. The rest are not crypto. |
+| `./crypto-provider` and `./portable` package subpaths | Built, tested. Bundle for `browser` and `neutral` with esbuild and run under Bun. Not run in a browser. See [Subpaths](#subpaths). |
+| `Buffer` removed from the HTTP signature files | Done. `src/runtime/bytes.ts` replaces it. |
+| A browser-clean root entrypoint | Not achieved. 13 unresolved imports remain in 11 files, 4 of them `node:crypto`. The rest are not crypto. |
 
 Nothing here changes what an existing caller gets. All existing tests pass unmodified, and every addition is a new export or an optional field.
 
@@ -126,32 +128,45 @@ Differences worth knowing:
 - A `KeyObject` key works only with the Node provider. The Web Crypto provider refuses it as `invalid_key`.
 - Whether a browser has Ed25519 in `crypto.subtle` depends on the browser version. That is **unverified here**. Where it is missing, the import fails with `NotSupportedError`, which becomes `unsupported` and the verifier reports `unsupported_algorithm`. Nothing passes. Edge cases of non-canonical Ed25519 or ECDSA encodings may also differ between engines. This was not checked outside Node.
 
+## Subpaths
+
+Two subpaths in `package.json` expose the provider and the code that no longer needs `node:crypto`:
+
+```ts
+import { createWebCryptoProvider, sha256Bytes, guardCryptoProvider } from "@memory/open-interest-clusters/crypto-provider";
+import { verifyRecommendationHttpMessageSignature } from "@memory/open-interest-clusters/portable";
+```
+
+`./crypto-provider` has 9 runtime exports: `CryptoProviderError`, `guardCryptoProvider`, `createWebCryptoProvider`, `bytesToHex`, `sha256Bytes`, `sha256Hex`, `sha256HexAsync`, `sha256Fingerprint` and `sha256FingerprintAsync`, plus the types. `./portable` has 186 runtime exports and includes all of those along with the HTTP verifier. `createNodeCryptoProvider` and `resolveDefaultCryptoProvider` are left off both, because they are Node specific. They are still exported from the root. Each name is the same binding as the root's. [`runtime-neutrality.md`](runtime-neutrality.md) lists everything on `./portable` and what stays off it.
+
 ## Does the root entrypoint bundle for a browser?
 
-Not yet. Measured with esbuild 0.25.12, installed in a scratch directory and never added to this repo:
+No. Measured on this branch with esbuild 0.28.2, installed in a scratch directory and never added to this repo:
 
 ```sh
-esbuild dist/src/index.js --bundle --platform=browser --format=esm
-esbuild dist/src/index.js --bundle --platform=neutral --format=esm
+esbuild dist/src/index.js --bundle --platform=browser --format=esm --outfile=out.js
+esbuild dist/src/index.js --bundle --platform=neutral --format=esm --outfile=out.js
 ```
 
 | Tree | Unresolved imports | `node:crypto` |
 | --- | --- | --- |
 | `origin/main` (23f3c70), rebuilt | 24 | 11 files |
-| This branch | 17 | 4 files |
+| Before the provider work (this page's first version, esbuild 0.25.12) | 17 | 4 files |
+| Now (esbuild 0.28.2) | 13 | 4 files |
 
-The 4 remaining `node:crypto` importers are `atproto-label-verification`, `atproto-multikey`, `atproto-repo-core` and `object-integrity-proof`. The 13 other unresolved imports are not crypto and are out of scope here: `node:timers/promises` (4), `node:fs/promises` (4), `node:path` (2), `fs/promises` (1), `node:url` (1), `node:module` (1).
+The 17 in the middle row is a number an earlier version of this page reported. The drop to 13 is the four `node:timers/promises` imports that the portable sleep replaced. The 4 remaining `node:crypto` importers are `atproto-label-verification`, `atproto-multikey`, `atproto-repo-core` and `object-integrity-proof`. The other 9 unresolved imports are not crypto: `node:fs/promises` (4), `node:path` (2), `fs/promises` (1), `node:url` (1), `node:module` (1).
 
-The modules this work moved each bundle for `--platform=browser` with no errors when taken as an entrypoint on their own: `http-message-signature`, the four `crypto-provider*` files, `evidence-attestation`, `atproto-dag-cbor`, `embedding/refresh`, `signals/activitypub`, `candidate-event-store` and `sync-crypto`. `tests/runtime-crypto-import-graph.test.ts` checks the same thing without esbuild, by following the static imports in the compiled files, and also pins the list of remaining `node:crypto` importers so it cannot grow or shrink unnoticed.
+A consumer that imports only from `./portable` and `./crypto-provider` bundles for both platforms with no errors and no `node:` imports (153,663 bytes unminified). The text `node:crypto` still appears twice in that bundle: the `getBuiltinModule("node:crypto")` probe, and a dynamic `import()` of a specifier held in a constant, which a bundler cannot follow. Both belong to the Node provider that the verifier falls back to when no `cryptoProvider` is passed, and neither runs when one is. The bundle ran under Bun 1.2.14 with the same output as under Node: the RFC 9421 Ed25519 vector `sig-b26` verified through `createWebCryptoProvider`, and a message with a changed method was refused as `signature_mismatch`. It was not run in a browser, a Worker or Deno.
 
-### Running it with no Node around
+`tests/runtime-crypto-import-graph.test.ts` checks the import graph without esbuild by following the static imports in the compiled files, and pins the list of remaining `node:crypto` importers so it cannot grow or shrink unnoticed. `tests/portable-subpaths.test.ts` does the same for the two subpaths and also bans `Buffer`, `process`, `require` and similar globals in everything they reach.
 
-The HTTP verifier was bundled for the browser and run inside a `vm` context that has Web Crypto and the standard text and URL classes, but no `process`, no `require` and no `node:` modules. The RFC 9421 B.2.6 Ed25519 vector:
+### The `Buffer` global
 
-- With no `Buffer` in the context it was refused as `invalid_input`.
-- With `Buffer` added it verified (`ed25519`).
+An earlier version of this page measured the HTTP verifier in a `vm` context with no `Buffer`, where it refused the RFC 9421 vector as `invalid_input`. `Buffer` has since been removed from `http-message-signature.ts`, `http-structured-fields.ts` and `evidence-attestation.ts`. The replacement helpers in `src/runtime/bytes.ts` (`utf8Bytes`, `bytesToBase64`, `base64ToBytes`, `bytesEqual`) were compared against `Buffer` on fuzzed input. The `vm` run was a scratch experiment and was not repeated; the Bun run above is the current evidence.
 
-So crypto is no longer what stops this verifier in a browser. The `Buffer` global is: it is used in `http-message-signature.ts` (7 places) and `http-structured-fields.ts` (2 places) for base64 and UTF-8. Replacing it is a small, separate change that was kept out of this one on purpose. This `vm` run is a scratch experiment, not a test in the repo, and it is not a real browser.
+### TypeScript declaration files
+
+`http-message-signature.d.ts` still has `import type { KeyObject } from "node:crypto"`. With no `@types/node` installed, `tsc` resolves the subpath types under `NodeNext` and `Bundler` only when `skipLibCheck` is `true`. With `skipLibCheck: false` it fails with TS2307. The line was left alone because `KeyObject` is part of the exported key type and changing it changes a public signature. The three ways forward (document the requirement, widen to a structural interface, or a type-only subpath) are described in [`runtime-neutrality.md`](runtime-neutrality.md#typescript-consumers).
 
 ### Options for a fully clean root
 
@@ -159,11 +174,11 @@ So crypto is no longer what stops this verifier in a browser. The `Buffer` globa
 | --- | --- | --- |
 | A. Keep the four sync verifiers in the root and say so | Root still fails | None. This is the current state. |
 | B. `package.json` `exports` conditions (`browser` / `node` / `default`) pointing at a different entry | Yes, for bundlers that read conditions | The browser entry has to omit the sync verifiers, so it is a different API surface per condition. Adding conditions to `.` can change which file existing consumers resolve, so it needs a version bump decision. Not done. |
-| C. Subpath exports (`./crypto`, `./proofs`) for the portable and Node-only parts | Yes | Additive, and does not change `.`. Needs the root to stop re-exporting the Node-only parts for a browser to use `.`, which is a breaking change, so the new subpaths would sit next to an unchanged root. This is the safest real fix. |
+| C. Subpath exports for the portable and Node-only parts | Yes | Additive, and does not change `.`. Needs the root to stop re-exporting the Node-only parts for a browser to use `.`, which is a breaking change, so the new subpaths would sit next to an unchanged root. This is the safest real fix. |
 | D. Async twins of the four sync verifiers on a provider | Yes | Each is a new public function and a new test matrix. A provider covers Ed25519, P-256, P-384 and RSA, but not secp256k1, so ATProto repos and labels still need an optional provider. |
 | E. Pure-JS sync verifiers | Yes | Real cryptographic code to write and maintain. Not recommended in this package. |
 
-**Recommendation:** C, then D for the object integrity proof (async already, Ed25519 only, the easiest win), then D for ATProto behind an optional secp256k1 provider. Do not change `exports` for `.` or convert any existing sync function. Option B only if consumers ask, and with a version bump.
+**Recommendation:** C (done in part: `./portable` and `./crypto-provider` exist, and `.` is unchanged), then D for the object integrity proof (async already, Ed25519 only, the easiest win), then D for ATProto behind an optional secp256k1 provider. Do not change `exports` for `.` or convert any existing sync function. Option B only if consumers ask, and with a version bump.
 
 ## Optional providers (interface only)
 
@@ -174,7 +189,7 @@ The interface can already name secp256k1 (`{ name: "ecdsa", curve: "secp256k1", 
 ## Next steps
 
 1. Move `verifyRecommendationObjectIntegrityProof` onto a provider. It needs `decodeBase58` and the Ed25519 multikey decoding split out of `atproto-multikey.ts`, so that file's remaining `node:crypto` import (for the ATProto curves) is not pulled in. The raw 32-byte key can be wrapped in an SPKI prefix and passed as `{ format: "spki" }`.
-2. Replace `Buffer` in the two HTTP signature files.
+2. Decide what to do about the `KeyObject` type import (see above).
 3. Decide between options C and D for the ATProto verifiers.
 
 ## Tests
@@ -183,5 +198,7 @@ The interface can already name secp256k1 (`{ name: "ecdsa", curve: "secp256k1", 
 - `tests/recommendation-http-message-signature-provider.test.ts`: the same vectors as the existing HTTP suite through the default, Node and Web Crypto providers with identical results, the same refusals on each, broken providers failing closed in both standards, and the policy and resolver object read before the first await.
 - `tests/runtime-sync-crypto.test.ts`: the sync SHA-256, its native and portable paths, UTF-8 edge cases, and the migrated digests keeping their exact values.
 - `tests/runtime-crypto-import-graph.test.ts`: the static import-graph check above.
+- `tests/portable-subpaths.test.ts`: the same kind of check for the two subpaths, plus identity with the root exports.
+- `tests/bytes.test.ts`: the byte helpers against `Buffer`.
 
 Each guard in the provider, the Node and Web Crypto providers and the HTTP verifier was removed once and the suites were run to see at least one test fail; guards that survived got a test and were checked again. The edit list was 25 mutations, all caught in the end.
