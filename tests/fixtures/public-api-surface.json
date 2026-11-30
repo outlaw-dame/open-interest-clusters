@@ -124,8 +124,11 @@
     "RECOMMENDATION_EVIDENCE_ATTESTATION_SCHEMA_VERSION",
     "RECOMMENDATION_EVIDENCE_KINDS",
     "RECOMMENDATION_EVIDENCE_UNVERIFIED",
+    "RECOMMENDATION_FEDERATED_CATEGORY_IDENTITY_VIAS",
     "RECOMMENDATION_FEDERATED_CATEGORY_LIMITS",
+    "RECOMMENDATION_FEDERATED_CATEGORY_MAPPING_PREDICATES",
     "RECOMMENDATION_FEDERATED_CATEGORY_REFUSAL_REASONS",
+    "RECOMMENDATION_FEDERATED_CATEGORY_TRUST_LIMITS",
     "RECOMMENDATION_FEDIVERSE_DEFAULT_OPT_OUT_TAGS",
     "RECOMMENDATION_GARDEN_FENCE_DOMAIN_BLOCK_LIST",
     "RECOMMENDATION_GLOBAL_CATALOG_ID",
@@ -230,6 +233,7 @@
     "applyDecay",
     "applyFeedbackEvent",
     "applyLocalFeedback",
+    "areFederatedCategoryClaimsSame",
     "assertPgVectorIdentifier",
     "assertRecommendationCandidateEventStore",
     "assertRecommendationDeviceRecordKey",
@@ -288,6 +292,7 @@
     "createDurableAnnStack",
     "createEmptyRecommendationProfileSnapshot",
     "createEntityEnrichedRecommendationCatalog",
+    "createFederatedCategoryTrustStore",
     "createHybridAnnStack",
     "createInMemoryRecommendationCandidateEventStore",
     "createInMemoryRecommendationDeviceRecordStore",
@@ -427,9 +432,11 @@
     "generateRecommendationColdStartCandidates",
     "getAnnProviderCapabilities",
     "getBanditObservationCount",
+    "getFederatedCategoryRelations",
     "getFederatedCategoryWikidataId",
     "getRecommendationStateDomainMetadata",
     "getTimeBucket",
+    "getTrustedFederatedCategoryExactMatches",
     "guardCryptoProvider",
     "hasRecommendationCatalogEntity",
     "hashEmbeddingText",
@@ -1114,6 +1121,16 @@
       "lifecycle_event",
       "starter_pack_consent",
       "starter_pack_provenance"
+    ],
+    "RECOMMENDATION_FEDERATED_CATEGORY_IDENTITY_VIAS": [
+      "own_iri",
+      "trusted_exact_match",
+      "mapping_exact_match"
+    ],
+    "RECOMMENDATION_FEDERATED_CATEGORY_MAPPING_PREDICATES": [
+      "exactMatch",
+      "closeMatch",
+      "broader"
     ],
     "RECOMMENDATION_FEDERATED_CATEGORY_REFUSAL_REASONS": [
       "not_an_object",
