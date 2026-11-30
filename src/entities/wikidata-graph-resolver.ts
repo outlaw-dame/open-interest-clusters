@@ -1,4 +1,4 @@
-import { setTimeout as sleep } from "node:timers/promises";
+import { abortableSleep } from "../utils/abortable-sleep.js";
 import type { EntityGraphResolver, EntityRelation, EntityRelationEdge } from "./types.js";
 import type { EntityGraphCacheStore } from "./cache.js";
 
@@ -225,7 +225,7 @@ export class WikidataGraphResolver implements EntityGraphResolver {
       } catch (error) {
         lastError = error;
         if (attempt === this.retryAttempts) break;
-        await sleep(jitteredBackoff(delayMs, this.maxDelayMs));
+        await abortableSleep(jitteredBackoff(delayMs, this.maxDelayMs));
         delayMs = Math.min(this.maxDelayMs, delayMs * 2);
       } finally {
         clearTimeout(timeout);

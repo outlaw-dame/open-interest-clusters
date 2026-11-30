@@ -1,4 +1,4 @@
-import { setTimeout as sleep } from "node:timers/promises";
+import { abortableSleep } from "../utils/abortable-sleep.js";
 import { domainToASCII } from "node:url";
 
 import type {
@@ -346,7 +346,7 @@ function fetchConfig(options: RecommendationFediverseFetchOptions): { attempts: 
 
 async function retrySleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
   if (ms <= 0) return;
-  await sleep(ms, undefined, signal === undefined ? undefined : { signal });
+  await abortableSleep(ms, signal);
 }
 
 export async function fetchMastodonAccountEligibilityEvidence(input: RecommendationMastodonAccountLookupInput): Promise<RecommendationMastodonAccountLookupResult> {
