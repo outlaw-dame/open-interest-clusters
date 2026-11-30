@@ -140,8 +140,8 @@ export function findNodeGlobalUses(source: string): string[] {
     for (const m of code.matchAll(bare)) {
       const after = code.slice(m.index + name.length).match(/^\s*\(/u);
       // `process(` can only be a method definition or a call of a user function named like the global.
-      // A call of the real `require(` is exactly what must be caught.
-      if (name !== "require" && after !== null && !/\bnew\s+$/u.test(code.slice(0, m.index))) continue;
+      // A call of the real `require(` or the legacy `Buffer(` is exactly what must be caught.
+      if (name !== "require" && name !== "Buffer" && after !== null && !/\bnew\s+$/u.test(code.slice(0, m.index))) continue;
       hits.push(name);
     }
     const viaGlobalThis = new RegExp(`\\bglobalThis\\s*(?:\\.\\s*${name}\\b|\\[\\s*["'\`]${name}["'\`]\\s*\\])`, "gu");

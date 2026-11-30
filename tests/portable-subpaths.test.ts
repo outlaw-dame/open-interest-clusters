@@ -103,6 +103,10 @@ test("the global scanner finds real uses and ignores words in comments, strings 
   assert.deepEqual(hit("const b = Buffer.from(x);"), ["Buffer"]);
   assert.deepEqual(hit("if (typeof process !== 'undefined') run();"), ["process"]);
   assert.deepEqual(hit("const fs = require('fs');"), ["require"]);
+  assert.deepEqual(hit("const b = Buffer(x);"), ["Buffer"]);
+  assert.deepEqual(hit("const b = Buffer (x);"), ["Buffer"]);
+  assert.deepEqual(hit("const b = new Buffer(x);"), ["Buffer"]);
+  assert.deepEqual(hit("const b = obj.Buffer(x); const c = this.Buffer(y);"), []);
   assert.deepEqual(hit("const d = __dirname + __filename;").sort(), ["__dirname", "__filename"]);
   assert.deepEqual(hit("module.exports = x;"), ["module.exports"]);
   assert.deepEqual(hit("const p = globalThis.process;"), ["globalThis.process"]);
