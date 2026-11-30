@@ -253,6 +253,20 @@ test("other cryptosuites and proof types are refused, never skipped or downgrade
   assert.equal(reasonOf(await run(noSuite)), "unsupported_cryptosuite");
 });
 
+test("an mldsa44-jcs-2024 proof (Mastodon 5.0 verifies these) is refused with a fixed reason and never verifies", async () => {
+  let resolverCalls = 0;
+  const run = (doc: unknown) => verifyRecommendationObjectIntegrityProof(input(doc, {
+    expectedController: "https://server.example/users/alice",
+    resolveVerificationMethod: () => { resolverCalls += 1; return undefined; }
+  }));
+  const s = signedActivity({ cryptosuite: "mldsa44-jcs-2024" });
+  assert.deepEqual(await run(s.document), { verified: false, reason: "unsupported_cryptosuite" });
+  assert.equal(resolverCalls, 0, "no key lookup happens for a suite we cannot verify");
+  // Case variants are not accepted either.
+  assert.deepEqual(await run(signedActivity({ cryptosuite: "MLDSA44-JCS-2024" }).document), { verified: false, reason: "unsupported_cryptosuite" });
+  assert.ok(!JSON.stringify(await run(s.document)).includes("mldsa44"), "the reason must not echo the attacker supplied suite name");
+});
+
 test("proof sets, chains and unknown proof fields are refused", async () => {
   const s = signedActivity();
   const resolver = { resolveVerificationMethod: () => keyOf(s) };

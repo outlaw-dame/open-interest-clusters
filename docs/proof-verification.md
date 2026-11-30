@@ -15,6 +15,7 @@ Read [`atproto-label-verification.md`](atproto-label-verification.md) for the la
 | ATProto whole-repo, firehose frame and `did:plc` / `did:web` document verification | Delivered, see [`atproto-repo-verification.md`](atproto-repo-verification.md) for what it proves and what it does not | `verifyRecommendationAtprotoRepo`, `verifyRecommendationAtprotoFirehoseFrame`, `createRecommendationAtprotoDidResolver` |
 | Signature-class attestation from a verified proof | Delivered | `createRecommendationProofAttestation` |
 | Fetching actor documents and keys for HTTP and object proofs | Not done, on purpose. The caller supplies them. (DID documents for ATProto can be fetched with the resolver above) | see "What you have to supply" |
+| `ml-dsa-44` HTTP signatures, `mldsa44-jcs-2024` proofs (Mastodon 5.0 verifies them) | Not supported. Refused with a fixed reason, see "Post-quantum ML-DSA-44" | see below |
 | `eddsa-rdfc-2022`, Linked Data Signatures (`RsaSignature2017`), proof sets and chains | Not done. They need RDF canonicalization or a different algorithm | see "Remaining work" |
 | PLC audit log verification, handle and blob verification | Not done | see "Remaining work" |
 | `minimumAttestation` on by default | Not changed. Left off on purpose, see "The attestation default" | see "The attestation default" |
@@ -91,6 +92,29 @@ B.2.5 (HMAC) is intentionally not used. Tests also cover wrong key, tampered met
 The document has to be plain JSON: no getters, class instances, `undefined`, `NaN`, lone surrogates, more than 32 levels, 100,000 values or 1 MiB. An own `__proto__` key is data. The verifier works on a private copy, so changes made to your object while an async resolver runs cannot alter what was checked or what comes back in `document`.
 
 Vector: the W3C Data Integrity EdDSA Cryptosuites, [Appendix B.3](https://www.w3.org/TR/vc-di-eddsa/), extracted by script into `tests/fixtures/data-integrity-eddsa-jcs-2022-vectors.json`. The tests reproduce the canonical forms, both hashes, the combined hash and the signature, then verify the signed credential. FEP-8b32 publishes no signed example of its own (`proofValue` is `...`), so the ActivityPub shaped documents in the tests are signed with a generated key. They test the handling around the suite (controller, purpose, context, time), not the suite.
+
+## Post-quantum ML-DSA-44 (not supported)
+
+Mastodon's `FEDERATION.md` says Mastodon 5.0 verifies HTTP message signatures that use `ml-dsa-44` ([c2sp httpsig-pq v1.0.0](https://c2sp.org/httpsig-pq@v1.0.0)) and top-level object proofs with the `mldsa44-jcs-2024` cryptosuite. (Its bullet list of FEPs names only `eddsa-jcs-2022` for 4.7, while its embedded signatures table lists both suites for 4.7 and 5.0. I took the table.) This library does neither, and does not pretend to:
+
+- An HTTP signature whose `alg` or `algorithm` is `ml-dsa-44` is refused. For RFC 9421 the refusal is `algorithm_mismatch`, because a signature's own claim has to agree with the algorithm the resolved key declares and none of the supported key types is ML-DSA. For draft-cavage it is `unsupported_algorithm`. A resolver that declares `ml-dsa-44` for a key is refused the same way.
+- A proof with `cryptosuite: "mldsa44-jcs-2024"` is refused as `unsupported_cryptosuite` before any key lookup. The reason is a fixed string and never echoes the name the sender supplied.
+- Nothing is skipped or downgraded, so a message that carries only an ML-DSA signature is unverified, never accepted.
+
+Tests: "an RFC 9421 signature claiming ml-dsa-44 ...", "a cavage signature naming ml-dsa-44 ..." and "an mldsa44-jcs-2024 proof ..." in the two test files named at the bottom of this page. I removed each guard in turn and each of those tests failed, then I restored it.
+
+What supporting them would take: a verifier for ML-DSA-44 keys and signatures (FIPS 204), the key encodings (`publicKeyMultibase` for the cryptosuite, and the key format in the httpsig-pq spec), and the signature base and proof hashing rules those two specs define, plus test vectors from them. I did not read either spec closely, so this is a list of what to check, not an estimate.
+
+Can `node:crypto` do it? I ran `crypto.generateKeyPairSync("ml-dsa-44")`, then `crypto.sign(null, ...)` and `crypto.verify(...)`, on each Node version installed in the sandbox:
+
+| Node | OpenSSL | Result |
+| --- | --- | --- |
+| 18.20.8 | 3.0.16 | `ERR_INVALID_ARG_VALUE`, key type not supported |
+| 20.20.2 | 3.0.19 | `ERR_INVALID_ARG_VALUE`, key type not supported |
+| 22.23.4 | 3.5.9 | `ERR_INVALID_ARG_VALUE`, key type not supported |
+| 24.22.1 | 3.5.9 | Works. Signature 2420 bytes, verify returned true, `asymmetricKeyType` is `ml-dsa-44` |
+
+The package declares Node 20.11 or later, so the supported range cannot rely on `node:crypto` for ML-DSA today. Support would need either a Node 24 floor, a feature-detected optional path, or a dependency, and the last is the decision this project has avoided so far. Not built, and not decided.
 
 ## ATProto repo record proofs
 
