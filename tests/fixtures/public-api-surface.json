@@ -124,6 +124,8 @@
     "RECOMMENDATION_EVIDENCE_ATTESTATION_SCHEMA_VERSION",
     "RECOMMENDATION_EVIDENCE_KINDS",
     "RECOMMENDATION_EVIDENCE_UNVERIFIED",
+    "RECOMMENDATION_FEDERATED_CATEGORY_CATALOG_LIMITS",
+    "RECOMMENDATION_FEDERATED_CATEGORY_CATALOG_RELATIONS",
     "RECOMMENDATION_FEDERATED_CATEGORY_IDENTITY_VIAS",
     "RECOMMENDATION_FEDERATED_CATEGORY_LIMITS",
     "RECOMMENDATION_FEDERATED_CATEGORY_MAPPING_PREDICATES",
@@ -556,6 +558,7 @@
     "rerankSemanticCandidates",
     "resolveClustersFromHashtag",
     "resolveDefaultCryptoProvider",
+    "resolveFederatedCategoryClaimsToCatalog",
     "resolveRecommendationCanonicalTagForHashtag",
     "resolveRecommendationCanonicalTagFromIndex",
     "resolveRecommendationCatalogEntity",
@@ -1121,6 +1124,10 @@
       "lifecycle_event",
       "starter_pack_consent",
       "starter_pack_provenance"
+    ],
+    "RECOMMENDATION_FEDERATED_CATEGORY_CATALOG_RELATIONS": [
+      "same",
+      "broader"
     ],
     "RECOMMENDATION_FEDERATED_CATEGORY_IDENTITY_VIAS": [
       "own_iri",
