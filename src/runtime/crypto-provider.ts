@@ -112,6 +112,23 @@ export function normalizeCryptoSignatureAlgorithm(value: unknown): CryptoSignatu
   }
 }
 
+/**
+ * The DER bytes of a PEM that is exactly one `PUBLIC KEY` block: nothing before it but blanks, nothing
+ * after it but blanks, only base64 inside. A second block, a private key or trailing text is refused, so
+ * every provider reads the same text as the same key (OpenSSL alone would skip what follows the first block).
+ */
+export function decodePublicKeyPem(pem: string): Uint8Array {
+  const match = /^\s*-----BEGIN PUBLIC KEY-----([A-Za-z0-9+/=\s]+)-----END PUBLIC KEY-----\s*$/u.exec(pem);
+  if (match === null) throw new CryptoProviderError("invalid_key");
+  const body = (match[1] as string).replace(/\s+/gu, "");
+  if (body.length === 0 || body.length % 4 !== 0) throw new CryptoProviderError("invalid_key");
+  try {
+    return Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+  } catch {
+    throw new CryptoProviderError("invalid_key");
+  }
+}
+
 /** A short array of short strings, copied as it is read. Holes and anything else are refused: `every` would skip a hole, an index loop does not. */
 function copyStringList(list: readonly unknown[]): string[] {
   if (list.length > MAX_JWK_ARRAY) throw new CryptoProviderError("invalid_key");

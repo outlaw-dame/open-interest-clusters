@@ -149,6 +149,15 @@ test("keys the verifier does not accept are invalid_key on every provider", asyn
   assert.equal(reason(viaWeb), "unsupported_algorithm");
 });
 
+test("a PEM with anything after the key is invalid_key on every provider, and the same PEM alone verifies", async () => {
+  const privatePem = generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }) as string;
+  for (const extra of ["junk", privatePem, pem("test-key-ed25519")]) {
+    const keys = { "test-key-ed25519": { key: `${pem("test-key-ed25519")}${extra}` } };
+    assert.equal(await everywhere((p) => verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(p, keys)).then(reason)), "invalid_key");
+  }
+  assert.equal(await everywhere((p) => verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(p, ED)).then(reason)), undefined);
+});
+
 test("a Node KeyObject works with the Node provider and is refused by the Web Crypto provider", async () => {
   const keyObject = createPublicKey(pem("test-key-ed25519"));
   const keys = { "test-key-ed25519": { key: keyObject } };

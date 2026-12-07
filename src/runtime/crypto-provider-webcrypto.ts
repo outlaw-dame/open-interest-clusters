@@ -1,6 +1,7 @@
 import { timingSafeEqualBytes } from "./sync-crypto.js";
 import {
   CryptoProviderError,
+  decodePublicKeyPem,
   guardCryptoProvider,
   type CryptoEcdsaCurve,
   type CryptoHashAlgorithm,
@@ -118,18 +119,6 @@ function describeJwk(jwk: Readonly<Record<string, unknown>>): CryptoPublicKey {
   throw new CryptoProviderError("invalid_key");
 }
 
-function pemToDer(pem: string): Uint8Array {
-  const match = /^\s*-----BEGIN PUBLIC KEY-----([A-Za-z0-9+/=\s]+)-----END PUBLIC KEY-----\s*$/u.exec(pem);
-  if (match === null) throw new CryptoProviderError("invalid_key");
-  const body = (match[1] as string).replace(/\s+/gu, "");
-  if (body.length === 0 || body.length % 4 !== 0) throw new CryptoProviderError("invalid_key");
-  try {
-    return Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
-  } catch {
-    throw new CryptoProviderError("invalid_key");
-  }
-}
-
 // --- The provider ---------------------------------------------------------------------------------
 
 interface Material {
@@ -182,7 +171,7 @@ function buildWebCryptoProvider(webCrypto: Crypto): CryptoProvider {
       if (input.format === "jwk") {
         material = { format: "jwk", jwk: { ...input.jwk }, info: describeJwk(input.jwk), imported: new Map() };
       } else {
-        const der = input.format === "pem" ? pemToDer(input.pem) : input.der.slice();
+        const der = input.format === "pem" ? decodePublicKeyPem(input.pem) : input.der.slice();
         material = { format: "spki", der, info: describeSpki(der), imported: new Map() };
       }
       const { info } = material;

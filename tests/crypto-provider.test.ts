@@ -110,6 +110,8 @@ function inputFor(vector: Vector, form: "jwk" | "spki" | "pem") {
 // Provider methods may return a PromiseLike, which assert.rejects does not take directly.
 const rejects = (block: unknown, ...rest: [unknown?, string?]): Promise<void> => (assert.rejects as (b: Promise<unknown>, ...r: unknown[]) => Promise<void>)(Promise.resolve(block), ...rest);
 
+const invalidKey = (error: unknown): boolean => error instanceof CryptoProviderError && error.code === "invalid_key";
+
 const flip = (bytes: Uint8Array): Uint8Array => { const copy = bytes.slice(); copy[copy.length - 1] = (copy[copy.length - 1] as number) ^ 1; return copy; };
 
 // --- hashing ------------------------------------------------------------------------------------
@@ -251,6 +253,43 @@ test("private keys, malformed keys and look-alikes are refused by every provider
   }
 });
 
+test("a PEM is one PUBLIC KEY block and nothing else, the same on every provider", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const other = generateKeyPairSync("ed25519");
+  const publicPem = ed.publicKey.export({ format: "pem", type: "spki" }) as string;
+  const otherPem = other.publicKey.export({ format: "pem", type: "spki" }) as string;
+  const privatePem = other.privateKey.export({ format: "pem", type: "pkcs8" }) as string;
+  const message = enc.encode("pem");
+  const signature = Uint8Array.from(sign(null, message, ed.privateKey));
+
+  // Blanks around the block and Windows line endings are fine.
+  const tolerated = [publicPem, `\n  ${publicPem}\n\n`, publicPem.replace(/\n/gu, "\r\n")];
+  for (const [name, provider] of PROVIDERS) {
+    for (const [index, pem] of tolerated.entries()) {
+      const key = await provider.importPublicKey({ format: "pem", pem });
+      assert.equal(await provider.verifySignature(ED25519, key, message, signature), true, `${name} ${index}`);
+    }
+  }
+
+  const refused: Array<[string, string]> = [
+    ["trailing text", `${publicPem}trailing text`],
+    ["a second public block", publicPem + otherPem],
+    ["a private block after it", publicPem + privatePem],
+    ["a private block before it", privatePem + publicPem],
+    ["text before it", `note\n${publicPem}`],
+    ["a comment line after it", `${publicPem}# comment\n`],
+    ["a different label", publicPem.replace(/PUBLIC KEY/gu, "RSA PUBLIC KEY")],
+    ["a missing end line", publicPem.slice(0, publicPem.indexOf("-----END"))],
+    ["a base64 body with a stray character", publicPem.replace("\n", "\n!")],
+    ["a body that is not canonical DER (a byte appended)", `-----BEGIN PUBLIC KEY-----\n${Buffer.from([...(ed.publicKey.export({ format: "der", type: "spki" }) as Buffer), 0]).toString("base64")}\n-----END PUBLIC KEY-----\n`]
+  ];
+  for (const [name, provider] of PROVIDERS) {
+    for (const [label, pem] of refused) {
+      await rejects(provider.importPublicKey({ format: "pem", pem }), invalidKey, `${name}: ${label}`);
+    }
+  }
+});
+
 test("a public JWK may carry certificate chains and key operations, as the standard allows", async () => {
   const vector = VECTORS[0] as Vector;
   const jwk = { ...(vector.jwk as Record<string, string>), kid: "k1", use: "sig", key_ops: ["verify"], x5c: ["A".repeat(2000), "B".repeat(2000)], ext: true };
@@ -277,7 +316,6 @@ test("a public JWK with numeric members such as exp and iat still imports, and a
 // line, on every provider, so loosening or dropping one fails here.
 
 const edJwk = (): Record<string, unknown> => ({ ...(VECTORS[0] as Vector).jwk });
-const invalidKey = (error: unknown): boolean => error instanceof CryptoProviderError && error.code === "invalid_key";
 
 test("a public JWK may have 32 members and no more", async () => {
   const withMembers = (count: number): Record<string, unknown> => {
