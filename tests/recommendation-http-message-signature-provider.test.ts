@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPublicKey, generateKeyPairSync } from "node:crypto";
+import { createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import {
@@ -255,6 +255,53 @@ test("a policy changed after the call starts does not change the call", async ()
   mine.cryptoProvider = broken({ verifySignature: () => false });
   mine.acceptNonce = () => false;
   assert.equal((await pending).verified, true);
+});
+
+// sig-b26 has no nonce, so the nonce store is never reached by the test above. This signature carries one.
+function nonceRequest(): { message: RecommendationHttpSignatureMessage; keys: Record<string, RecommendationHttpSignatureResolvedKey> } {
+  const pair = generateKeyPairSync("ed25519");
+  const params = `("@method");created=${CREATED};keyid="nonce-key";nonce="n-0001"`;
+  const signature = sign(null, Buffer.from(`"@method": POST\n"@signature-params": ${params}`), pair.privateKey).toString("base64");
+  return {
+    message: { kind: "request", method: "POST", url: "https://example.com/inbox", headers: [["Signature-Input", `sig1=${params}`], ["Signature", `sig1=:${signature}:`]] },
+    keys: { "nonce-key": { key: pair.publicKey.export({ format: "pem", type: "spki" }) as string } }
+  };
+}
+
+test("a signature with a nonce verifies, and the nonce store is asked once with what the signature carries", async () => {
+  const { message, keys } = nonceRequest();
+  const asked: unknown[] = [];
+  for (const [, provider] of PROVIDERS) {
+    asked.length = 0;
+    const result = await verifyRecommendationHttpMessageSignature(message, policy(provider, keys, { acceptNonce: (info) => { asked.push(info); return true; } }));
+    assert.equal(result.verified, true);
+    assert.deepEqual(asked, [{ keyId: "nonce-key", nonce: "n-0001", created: CREATED }]);
+  }
+});
+
+test("a nonce store replaced or removed after the call starts is not the one that is asked", async () => {
+  const { message, keys } = nonceRequest();
+  for (const replace of [() => false, undefined] as const) {
+    const asked: unknown[] = [];
+    const mine = policy(nodeProvider, keys, { acceptNonce: (info) => { asked.push(info); return true; } });
+    const pending = verifyRecommendationHttpMessageSignature(message, mine);
+    // A live read would see the new value: a store that says "replayed", or none at all, which would skip the check.
+    (mine as { acceptNonce?: unknown }).acceptNonce = replace;
+    assert.equal((await pending).verified, true);
+    assert.equal(asked.length, 1);
+  }
+});
+
+test("policy.cryptoProvider is read once, so a getter cannot swap the provider mid-call", async () => {
+  let reads = 0;
+  const mine = policy(undefined, ED);
+  Object.defineProperty(mine, "cryptoProvider", {
+    enumerable: true,
+    get: () => { reads += 1; return reads === 1 ? nodeProvider : broken({ verifySignature: () => false }); }
+  });
+  const result = await verifyRecommendationHttpMessageSignature(request("sig-b26"), mine);
+  assert.equal(result.verified, true);
+  assert.equal(reads, 1);
 });
 
 test("a body or header list changed after the call starts does not change the call", async () => {

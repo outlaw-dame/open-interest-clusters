@@ -579,9 +579,11 @@ function normalizePolicy(policy: RecommendationHttpSignaturePolicy): NormalizedP
   if (policy.acceptNonce !== undefined && typeof policy.acceptNonce !== "function") refuse("invalid_input");
   if (policy.label !== undefined && (typeof policy.label !== "string" || policy.label.length > 64)) refuse("invalid_input");
   let crypto: CryptoProvider | undefined;
-  if (policy.cryptoProvider !== undefined) {
+  // One read: a getter on the policy could answer differently the second time.
+  const supplied = policy.cryptoProvider;
+  if (supplied !== undefined) {
     try {
-      crypto = guardCryptoProvider(policy.cryptoProvider);
+      crypto = guardCryptoProvider(supplied);
     } catch {
       return refuse("invalid_input");
     }
