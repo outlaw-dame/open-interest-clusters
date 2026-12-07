@@ -1,4 +1,4 @@
-import { setTimeout as sleep } from "node:timers/promises";
+import { abortableSleep } from "../../utils/abortable-sleep.js";
 
 import type {
   AnnIndexStats,
@@ -101,7 +101,7 @@ function normalizeMinSimilarity(value: number | undefined): number {
 }
 
 async function defaultRetrySleeper(delayMs: number): Promise<void> {
-  await sleep(delayMs);
+  await abortableSleep(delayMs);
 }
 
 export class PgVectorAnnProvider implements AnnProvider {

@@ -11,6 +11,14 @@
       "types": "./dist/src/index.d.ts",
       "import": "./dist/src/index.js"
     },
+    "./portable": {
+      "types": "./dist/src/portable.d.ts",
+      "import": "./dist/src/portable.js"
+    },
+    "./crypto-provider": {
+      "types": "./dist/src/crypto-provider-entry.d.ts",
+      "import": "./dist/src/crypto-provider-entry.js"
+    },
     "./schema": "./schema/interest-cluster.schema.json",
     "./datasets/global-v1": "./datasets/interests.global.v1.json",
     "./data/moderation/garden-fence-domain-blocks.csv": "./data/moderation/garden-fence-domain-blocks.csv"

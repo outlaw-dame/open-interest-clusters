@@ -1,4 +1,4 @@
-import { setTimeout as sleepTimer } from "node:timers/promises";
+import { abortableSleep } from "../utils/abortable-sleep.js";
 
 import { executeWithRetry } from "../utils/retry-policy.js";
 
@@ -297,7 +297,7 @@ export function createPublicJsonFetcher(options: PublicJsonFetchOptions = {}): P
   const random = options.random ?? Math.random;
   const now = options.now ?? Date.now;
   const wait = options.sleep ?? (async (delayMs: number, signal?: AbortSignal) => {
-    await sleepTimer(delayMs, undefined, signal === undefined ? undefined : { signal });
+    await abortableSleep(delayMs, signal);
   });
 
   async function attemptOnce(url: string, origin: string, callerSignal: AbortSignal | undefined): Promise<unknown> {

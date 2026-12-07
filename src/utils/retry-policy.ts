@@ -1,4 +1,4 @@
-import { setTimeout as sleep } from "node:timers/promises";
+import { abortableSleep } from "./abortable-sleep.js";
 
 export interface RetryAttemptContext {
   attempt: number;
@@ -67,7 +67,7 @@ function retryDelay(baseDelayMs: number, maxDelayMs: number, random: () => numbe
 }
 
 async function defaultRetrySleeper(delayMs: number, signal?: AbortSignal): Promise<void> {
-  await sleep(delayMs, undefined, signal === undefined ? undefined : { signal });
+  await abortableSleep(delayMs, signal);
 }
 
 export async function executeWithRetry<T>(

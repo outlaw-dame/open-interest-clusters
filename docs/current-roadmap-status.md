@@ -209,7 +209,11 @@ Adds `RecommendationDeviceRecordStore` (a small string store with an atomic comp
 
 ### Post Phase 8: injectable crypto provider (unreleased)
 
-Adds `CryptoProvider` with Node and Web Crypto implementations, a guard that makes a misbehaving provider fail closed, and `cryptoProvider` on the HTTP message signature policy. Six modules and the HTTP verifier no longer import `node:crypto`. This does **not** make the root entrypoint browser-ready: 17 Node imports remain, 4 of them `node:crypto` in the synchronous ATProto signature checks and the object integrity proof, and secp256k1 has no Web Crypto implementation. The object integrity proof is the next candidate. See [`crypto-provider.md`](crypto-provider.md) for what was measured and the options.
+Adds `CryptoProvider` with Node and Web Crypto implementations, a guard that makes a misbehaving provider fail closed, and `cryptoProvider` on the HTTP message signature policy. Six modules and the HTTP verifier no longer import `node:crypto`. This does **not** make the root entrypoint browser-ready: 13 Node imports remain in 11 files (measured again after the subpath work below, 17 when this was first written), 4 of them `node:crypto` in the synchronous ATProto signature checks and the object integrity proof, and secp256k1 has no Web Crypto implementation. The object integrity proof is the next candidate. See [`crypto-provider.md`](crypto-provider.md) for what was measured and the options.
+
+### Post Phase 8: portable subpaths (unreleased)
+
+Adds `./portable` and `./crypto-provider` to `exports`, replaces `node:timers/promises` and `Buffer` in the code they reach, and adds a test that fails if either subpath picks up a Node import or global. A consumer of both bundles with esbuild for `browser` and `neutral` and runs under Bun 1.2.14. It has not been run in a real browser or Deno, the root still does not bundle, and TypeScript users without `@types/node` compile against the two subpaths with `skipLibCheck: false`; only the root needs `@types/node`. Still Node-only: the `node:url` source adapters, the synchronous `node:crypto` ATProto and object integrity verifiers, and the file and `createRequire` modules. See [`runtime-neutrality.md`](runtime-neutrality.md).
 
 ## Other important work not to confuse with the candidate/onboarding dependency chain
 
