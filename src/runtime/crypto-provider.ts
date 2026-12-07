@@ -132,9 +132,11 @@ export function decodePublicKeyPem(pem: string): Uint8Array {
 
 /** A short array of short strings, copied as it is read. Holes and anything else are refused: `every` would skip a hole, an index loop does not. */
 function copyStringList(list: readonly unknown[]): string[] {
-  if (list.length > MAX_JWK_ARRAY) throw new CryptoProviderError("invalid_key");
+  // Read once: a Proxy can answer a different length on every read.
+  const length = list.length;
+  if (length > MAX_JWK_ARRAY) throw new CryptoProviderError("invalid_key");
   const out: string[] = [];
-  for (let index = 0; index < list.length; index += 1) {
+  for (let index = 0; index < length; index += 1) {
     const item = list[index];
     if (typeof item !== "string" || item.length > MAX_JWK_STRING) throw new CryptoProviderError("invalid_key");
     out.push(item);

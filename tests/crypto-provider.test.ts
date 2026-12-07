@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import {
   CryptoProviderError,
   guardCryptoProvider,
+  snapshotCryptoPublicKeyInput,
   withCryptoTimeout,
   type CryptoProvider,
   type CryptoPublicKey,
@@ -292,6 +293,41 @@ test("a PEM is one PUBLIC KEY block and nothing else, the same on every provider
       await rejects(provider.importPublicKey({ format: "pem", pem }), invalidKey, `${name}: ${label}`);
     }
   }
+});
+
+test("a DER length that is not the shortest form is refused as a PEM and as raw SPKI, the same on every provider", async () => {
+  const keys = [generateKeyPairSync("ed25519").publicKey, generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey];
+  for (const publicKey of keys) {
+    const der = new Uint8Array(publicKey.export({ format: "der", type: "spki" }));
+    assert.ok(der[1] !== undefined && der[1] < 0x80, "the fixture starts with a short-form length");
+    const long = (extra: number[]): Uint8Array => Uint8Array.from([der[0] as number, ...extra, ...der.subarray(1)]);
+    const variants: Array<[string, Uint8Array]> = [
+      ["30 81 xx", long([0x81])],
+      ["30 82 00 xx", Uint8Array.from([der[0] as number, 0x82, 0x00, der[1] as number, ...der.subarray(2)])]
+    ];
+    for (const [name, provider] of PROVIDERS) {
+      const key = await provider.importPublicKey({ format: "spki", der });
+      assert.ok(key, `${name}: the canonical form imports`);
+      for (const [label, bad] of variants) {
+        await rejects(provider.importPublicKey({ format: "spki", der: bad }), invalidKey, `${name} spki ${label}`);
+        const pem = `-----BEGIN PUBLIC KEY-----\n${Buffer.from(bad).toString("base64")}\n-----END PUBLIC KEY-----\n`;
+        await rejects(provider.importPublicKey({ format: "pem", pem }), invalidKey, `${name} pem ${label}`);
+      }
+    }
+  }
+});
+
+test("a JWK array whose length changes on each read is capped by the length read first", () => {
+  let reads = 0;
+  const growing = new Proxy(["AAAA"], {
+    get(target, property, receiver) {
+      if (property === "length") { reads += 1; return reads === 1 ? 1 : 1000; }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const copy = snapshotCryptoPublicKeyInput({ format: "jwk", jwk: { ...edJwk(), x5c: growing } });
+  assert.deepEqual((copy as unknown as { jwk: { x5c: string[] } }).jwk.x5c, ["AAAA"]);
+  assert.equal(reads, 1, "length is read once");
 });
 
 test("a public JWK may carry certificate chains and key operations, as the standard allows", async () => {

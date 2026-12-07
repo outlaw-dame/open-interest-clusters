@@ -40,8 +40,12 @@ function readTlv(bytes: Uint8Array, offset: number): Tlv {
   if (length & 0x80) {
     const count = length & 0x7f;
     if (count < 1 || count > 3 || start + count > bytes.length) throw new CryptoProviderError("invalid_key");
+    // DER wants the shortest form: no long form for a length under 128, no leading zero in the length bytes.
+    // Node refuses anything else, so this keeps both providers reading the same bytes as the same key.
+    if (bytes[start] === 0) throw new CryptoProviderError("invalid_key");
     length = 0;
     for (let i = 0; i < count; i += 1) length = length * 256 + (bytes[start + i] as number);
+    if (length < 0x80) throw new CryptoProviderError("invalid_key");
     start += count;
   }
   const end = start + length;
