@@ -8,10 +8,12 @@ import {
 } from "./candidate-domain.js";
 import { resolveFederatedCategoryClaimsToCatalog } from "./federated-category-catalog.js";
 import {
+  RECOMMENDATION_FEDERATED_CATEGORY_LIMITS as CLAIM_LIMITS,
   isRecommendationFederatedCategoryClaim,
-  type RecommendationFederatedCategoryClaim
+  type RecommendationFederatedCategoryClaim,
+  type RecommendationFederatedCategoryLabel
 } from "./federated-category-claims.js";
-import { FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS, compareText, snapshotArray } from "./federated-category-internal.js";
+import { FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS, canonicalLanguageTag, compareText, snapshotArray } from "./federated-category-internal.js";
 import { orderFederatedCategoryItems, selectFederatedCategoryClaims } from "./federated-category-order.js";
 import { isFederatedCategoryIriMapped, type RecommendationFederatedCategoryTrustStore } from "./federated-category-trust.js";
 import type { RecommendationInterestTarget } from "./interest-signal.js";
@@ -70,6 +72,13 @@ export interface RecommendationFederatedCategoryAffinityOptions {
    * directory source uses, and it adds no trust.
    */
   labelFallback?: boolean;
+  /**
+   * Languages to prefer when a claim has labels in several, most wanted first, at most 8 BCP 47
+   * tags. Default `["en"]`. FEP-2fa1 says to use the closest language entry of `nameMap`, so the
+   * fallback takes one label per claim: an exact match, then a parent or child tag (`en` for
+   * `en-GB`), then the same primary language, then `und`, then the first label in sorted order.
+   */
+  preferredLanguages?: readonly string[];
 }
 
 export interface RecommendationFederatedCategoryAffinityResult {
@@ -88,6 +97,8 @@ export interface RecommendationFederatedCategoryCandidateOptions {
 }
 
 const LIMITS = RECOMMENDATION_FEDERATED_CATEGORY_AFFINITY_LIMITS;
+const DEFAULT_PREFERRED_LANGUAGES: readonly string[] = Object.freeze(["en"]);
+const MAX_PREFERRED_LANGUAGES = 8;
 const HASHTAG_SHAPE = new RegExp(`^[\\p{Letter}\\p{Number}_]{1,${LIMITS.maxHashtagLength}}$`, "u");
 const NUMERIC_ONLY = /^\d+$/u;
 const affinityBrand = new WeakSet<object>();
@@ -95,6 +106,45 @@ const affinityBrand = new WeakSet<object>();
 function hashtagToken(label: string): string | null {
   const token = normalizeHashtag(label);
   return HASHTAG_SHAPE.test(token) && !NUMERIC_ONLY.test(token) ? token : null;
+}
+
+function languageDistance(wanted: string, have: string): number {
+  if (have === wanted) return 0;
+  if (wanted.startsWith(`${have}-`)) return 1;
+  if (have.startsWith(`${wanted}-`)) return 2;
+  return have.split("-")[0] === wanted.split("-")[0] ? 3 : Number.POSITIVE_INFINITY;
+}
+
+/**
+ * The label FEP-2fa1 asks for: the closest language entry. Walks the preferred languages in order
+ * and takes the nearest label for the first one that has any, then `und`, then the first label.
+ * `labels` is already sorted by language and text, so ties settle the same way every time.
+ */
+function closestLabel(labels: readonly RecommendationFederatedCategoryLabel[], preferred: readonly string[]): RecommendationFederatedCategoryLabel {
+  for (const wanted of preferred) {
+    let best: RecommendationFederatedCategoryLabel | undefined;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (const label of labels) {
+      const distance = languageDistance(wanted, label.language);
+      if (distance < bestDistance) {
+        best = label;
+        bestDistance = distance;
+      }
+    }
+    if (best !== undefined) return best;
+  }
+  return labels.find((label) => label.language === "und") ?? (labels[0] as RecommendationFederatedCategoryLabel);
+}
+
+function readPreferredLanguages(value: unknown): readonly string[] {
+  if (value === undefined) return DEFAULT_PREFERRED_LANGUAGES;
+  const entries = Array.isArray(value) ? snapshotArray(value, MAX_PREFERRED_LANGUAGES) : null;
+  if (entries === null) throw new TypeError("Invalid federated category preferred languages.");
+  return Object.freeze(entries.map((entry) => {
+    const canonical = typeof entry === "string" ? canonicalLanguageTag(entry, CLAIM_LIMITS.maxLanguageTagLength) : null;
+    if (canonical === null) throw new TypeError("Invalid federated category preferred languages.");
+    return canonical;
+  }));
 }
 
 /**
@@ -110,10 +160,11 @@ export function resolveFederatedCategoryAffinity(
     throw new TypeError("Invalid federated category affinity input.");
   }
   // Every option is read once, up front.
-  const { index, store, maxBroaderDepth, labelFallback } = options;
+  const { index, store, maxBroaderDepth, labelFallback, preferredLanguages } = options;
   if (labelFallback !== undefined && typeof labelFallback !== "boolean") {
     throw new TypeError("Invalid federated category label fallback flag.");
   }
+  const preferred = readPreferredLanguages(preferredLanguages);
   const snapshot = snapshotArray(claims, FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS);
   if (snapshot === null) throw new TypeError("Too many federated category claims.");
   for (const claim of snapshot) {
@@ -152,20 +203,21 @@ export function resolveFederatedCategoryAffinity(
     const matches = catalog.matches.filter((match) => match.categoryIri === categoryIri);
     const entityIds = new Set(matches.map((match) => `${match.entityRef.source}:${match.entityRef.id}`));
     const interestIds = new Set(matches.flatMap((match) => [...match.topicIds, ...match.canonicalTagIds]));
+    // One label per claim, the closest language, as the FEP asks. Claims are in a fixed order, so is this.
+    const chosen = group.map((claim) => closestLabel(claim.labels, preferred));
     const tags = new Set<string>();
     if (matches.length === 0 && labelFallback !== false) {
-      for (const claim of group) {
-        for (const label of claim.labels) {
-          const token = hashtagToken(label.text);
-          if (token !== null) tags.add(token);
-        }
+      for (const label of chosen) {
+        const token = hashtagToken(label.text);
+        if (token !== null) tags.add(token);
       }
     }
     if (entityIds.size === 0 && interestIds.size === 0 && tags.size === 0) continue;
     if (publishers.size > LIMITS.maxPublishersPerCategory) truncated = true;
-    const firstLabel = group
-      .flatMap((claim) => claim.labels)
-      .sort((left, right) => compareText(left.language, right.language) || compareText(left.text, right.text))[0];
+    const firstLabel = closestLabel(
+      chosen.sort((left, right) => compareText(left.language, right.language) || compareText(left.text, right.text)),
+      preferred
+    );
     const affinity: RecommendationFederatedCategoryAffinity = Object.freeze({
       categoryIri,
       publishers: Object.freeze([...publishers.entries()]
@@ -173,7 +225,7 @@ export function resolveFederatedCategoryAffinity(
         .slice(0, LIMITS.maxPublishersPerCategory)
         .map(([origin, facts]) => Object.freeze({ origin, ...facts }))),
       mappedByStore: isFederatedCategoryIriMapped(categoryIri, store),
-      displayName: firstLabel?.text ?? categoryIri,
+      displayName: firstLabel.text,
       entityIds: Object.freeze([...entityIds].sort(compareText)),
       canonicalInterestIds: Object.freeze([...interestIds].sort(compareText)),
       tags: Object.freeze([...tags].sort(compareText).slice(0, LIMITS.maxTagsPerCategory))

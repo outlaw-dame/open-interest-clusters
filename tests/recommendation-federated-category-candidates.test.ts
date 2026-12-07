@@ -57,8 +57,11 @@ test("LAUTI example: the label fallback gives hashtag-style tokens, and the cate
   const result = resolveFederatedCategoryAffinity(claims(FEP.lautiEvent.tag, "https://lauti.example"), { index });
   assert.deepEqual(result.affinities.map((entry) => [entry.categoryIri, entry.tags, entry.entityIds]), [
     ["https://lauti.example/vocab/topic/jazz", ["jazz"], []],
-    ["https://lauti.example/vocab/type/concert", ["concert", "konzert"], []]
+    ["https://lauti.example/vocab/type/concert", ["concert"], []]
   ]);
+  // One label per claim, the closest language: English by default, German when asked.
+  const german = resolveFederatedCategoryAffinity(claims(FEP.lautiEvent.tag, "https://lauti.example"), { index, preferredLanguages: ["de"] });
+  assert.deepEqual(german.affinities.map((entry) => [entry.displayName, entry.tags]), [["Jazz", ["jazz"]], ["Konzert", ["konzert"]]]);
   const candidates = buildFederatedCategoryTopicCandidates(result.affinities, CANDIDATE_OPTIONS);
   for (const candidate of candidates) {
     assert.equal(candidate.kind, "topic");
@@ -86,7 +89,7 @@ test("the label fallback only takes hashtag-shaped labels and can be switched of
 test("catalog matches need trust, and a matched category does not also contribute label tokens", () => {
   const input = claims([FEP.videoApplicationCategory], "https://video-application.example", true);
   const untrusted = resolveFederatedCategoryAffinity(input, { index });
-  assert.deepEqual(untrusted.affinities.map((entry) => [entry.entityIds, entry.tags]), [[[], ["music", "musik", "musique"]]]);
+  assert.deepEqual(untrusted.affinities.map((entry) => [entry.entityIds, entry.tags]), [[[], ["music"]]]);
 
   const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://video-application.example"] });
   const trusted = resolveFederatedCategoryAffinity(input, { index, store });
@@ -260,14 +263,55 @@ test("bounds: unusable claims fill the claim limit, and a claim with better evid
 });
 
 test("bounds: label tokens from several publishers of one category are capped too", () => {
-  const labels = (offset: number) => Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`l${String.fromCharCode(97 + i)}`, `word${offset + i}`]));
-  const input = [
-    ...claims([{ type: "Category", id: "https://w.example/c/1", nameMap: labels(0) }], "https://one.example"),
-    ...claims([{ type: "Category", id: "https://w.example/c/1", nameMap: labels(8) }], "https://two.example")
-  ];
+  const input = Array.from({ length: 10 }, (_, i) =>
+    claims([{ type: "Category", id: "https://w.example/c/1", name: `word${i}` }], `https://p${i}.example`)[0]!);
   const [affinity] = resolveFederatedCategoryAffinity(input, { index }).affinities;
   assert.equal(affinity!.tags.length, LIMITS.maxTagsPerCategory);
-  assert.deepEqual(affinity!.tags, ["word0", "word1", "word10", "word11", "word12", "word13", "word14", "word15"]);
+  assert.deepEqual(affinity!.tags, ["word0", "word1", "word2", "word3", "word4", "word5", "word6", "word7"]);
+});
+
+test("label fallback: the closest language entry is used, one label per claim", () => {
+  const tokens = (nameMap: Record<string, string>, preferredLanguages?: string[]) => {
+    const result = resolveFederatedCategoryAffinity(
+      claims([{ type: "Category", id: "https://l.example/c/1", nameMap }], "https://l.example"),
+      { index, ...(preferredLanguages === undefined ? {} : { preferredLanguages }) }
+    );
+    return result.affinities[0]!.tags;
+  };
+  const all = { de: "Konzert", en: "Concert", fr: "Concerto", "en-GB": "Gig", und: "Event", "pt-BR": "Show" };
+  assert.deepEqual(tokens(all), ["concert"], "default is English, exact match");
+  assert.deepEqual(tokens(all, ["fr", "en"]), ["concerto"], "first preferred language that has an entry");
+  assert.deepEqual(tokens(all, ["zh", "de"]), ["konzert"], "skips languages with no entry");
+  assert.deepEqual(tokens(all, ["en-GB"]), ["gig"], "exact regional match");
+  assert.deepEqual(tokens({ en: "Concert", de: "Konzert" }, ["en-AU"]), ["concert"], "parent tag for a regional wish");
+  assert.deepEqual(tokens({ "en-US": "Concert", de: "Konzert" }, ["en"]), ["concert"], "regional entry for a plain wish");
+  assert.deepEqual(tokens({ de: "Konzert", "en-US": "Concert", "en-GB": "Gig" }, ["en-AU"]), ["gig"], "same primary language, first in sorted order");
+  assert.deepEqual(tokens({ "zh-CN": "Simplified", "zh-Hant": "Traditional" }, ["zh-Hant-TW"]), ["traditional"], "a parent tag beats a sibling that sorts earlier");
+  assert.deepEqual(tokens({ "zh-CN": "Simplified", "zh-Hant-TW": "Taiwan" }, ["zh-Hant"]), ["taiwan"], "a child tag beats a sibling that sorts earlier");
+  assert.deepEqual(tokens({ de: "Konzert", und: "Event" }, ["zh"]), ["event"], "und when nothing is close");
+  assert.deepEqual(tokens({ de: "Konzert", fr: "Concerto" }, ["zh"]), ["konzert"], "first label in sorted order as the last resort");
+  assert.deepEqual(tokens({ de: "Konzert", en: "Concert" }, []), ["konzert"], "no preference behaves like the last resort");
+});
+
+test("preferredLanguages is validated and read once", () => {
+  const input = claims([tag("https://l.example/c/1", { name: "Jazz" })], "https://l.example");
+  for (const bad of ["en", [1], ["not a tag!"], ["en", ""], Array.from({ length: 9 }, () => "en"), [`en-${"x".repeat(40)}`]]) {
+    assert.throws(() => resolveFederatedCategoryAffinity(input, { index, preferredLanguages: bad as never }), /preferred languages/u);
+  }
+  assert.ok(resolveFederatedCategoryAffinity(input, { index, preferredLanguages: ["EN-gb", "en-GB"] }).affinities.length === 1, "case is canonicalized and repeats are ignored");
+  let reads = 0;
+  const options = { index, get preferredLanguages(): string[] { reads += 1; return reads === 1 ? ["en"] : (null as never); } };
+  resolveFederatedCategoryAffinity(input, options);
+  assert.equal(reads, 1);
+});
+
+test("the display name follows the same closest-language rule, and the result does not depend on claim order", () => {
+  const withLabels = (origin: string, nameMap: Record<string, string>) => claims([{ type: "Category", id: "https://l.example/c/1", nameMap }], origin)[0]!;
+  const input = [withLabels("https://a.example", { de: "Konzert", en: "Concert" }), withLabels("https://b.example", { de: "Auftritt", en: "Gig" })];
+  const result = resolveFederatedCategoryAffinity(input, { index });
+  assert.deepEqual(result.affinities.map((entry) => [entry.displayName, entry.tags]), [["Concert", ["concert", "gig"]]]);
+  assert.deepEqual(resolveFederatedCategoryAffinity([...input].reverse(), { index }), result);
+  assert.equal(resolveFederatedCategoryAffinity(input, { index, preferredLanguages: ["de"] }).affinities[0]!.displayName, "Auftritt");
 });
 
 test("bounds: catalog matches past the match limit are cut and the result says so", () => {

@@ -1,6 +1,6 @@
 import { normalizePublicHttpsOrigin } from "../fetch/public-json-fetcher.js";
 import { isRecommendationCatalogWikidataId } from "./catalog-entity-resolution.js";
-import { compareText, snapshotArray } from "./federated-category-internal.js";
+import { canonicalLanguageTag, compareText, snapshotArray } from "./federated-category-internal.js";
 import { hasInvisibleFormatCharacter, hasUnsafeControlCharacter, stripControlAndInvisibleCharacters } from "./control-characters.js";
 
 // Reads `Category` objects from the `tag` of a public ActivityPub object (FEP-2fa1, a DRAFT) and
@@ -171,15 +171,6 @@ export function getFederatedCategoryWikidataId(normalizedIri: string): string | 
   return isRecommendationCatalogWikidataId(id) ? id : null;
 }
 
-function canonicalLanguage(key: string): string | null {
-  if (key.length > LIMITS.maxLanguageTagLength) return null;
-  try {
-    return Intl.getCanonicalLocales(key)[0] ?? null;
-  } catch {
-    return null;
-  }
-}
-
 function cleanLabel(value: unknown): string | null {
   if (typeof value !== "string" || value.length > LIMITS.maxLabelLength * 8) return null;
   const text = stripControlAndInvisibleCharacters(value.replace(/[\t\n\r]+/gu, " "))
@@ -197,7 +188,7 @@ function readLabels(nameMap: unknown, name: unknown): LabelRead {
     const keys = Object.keys(nameMap);
     if (keys.length > LIMITS.maxLabels) return { refused: "label_map_too_large" };
     for (const key of keys) {
-      const language = canonicalLanguage(key);
+      const language = canonicalLanguageTag(key, LIMITS.maxLanguageTagLength);
       const text = cleanLabel(nameMap[key]);
       if (language !== null && text !== null) labels.push({ language, text });
     }

@@ -20,3 +20,13 @@ export function snapshotArray<T>(value: readonly T[], max: number): T[] | null {
   for (let index = 0; index < length; index += 1) copy.push(value[index] as T);
   return copy;
 }
+
+/** The canonical BCP 47 form of a language tag, or null when it is not a well-formed one. */
+export function canonicalLanguageTag(value: string, maxLength: number): string | null {
+  if (value.length > maxLength) return null;
+  try {
+    return Intl.getCanonicalLocales(value)[0] ?? null;
+  } catch {
+    return null;
+  }
+}
