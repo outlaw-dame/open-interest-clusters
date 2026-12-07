@@ -41,6 +41,7 @@ function utf8Bytes(value: string): number[] {
   return bytes;
 }
 
+/** Lower-case hex of a byte array, two characters per byte. Public: the portable entry point re-exports it. */
 export function bytesToHex(bytes: Uint8Array): string {
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -54,8 +55,14 @@ function webCryptoSubtle(): SubtleCrypto | null {
  * SHA-256 over raw bytes, in plain JavaScript. It is synchronous and needs no platform crypto, so it
  * works in a browser, a worker or Node alike. Node's own hash is faster for large inputs; the core uses
  * that when it can find it and falls back to this.
+ *
+ * Only a `Uint8Array` (a Node `Buffer` is one) is accepted. Anything else throws a `TypeError`: a string
+ * or a plain array would otherwise be copied element by element into zero bytes and hashed without a word.
+ * Other typed arrays are refused too, since their elements are not bytes. Pass `new Uint8Array(view.buffer,
+ * view.byteOffset, view.byteLength)` for a `DataView` or another view.
  */
 export function sha256Bytes(data: Uint8Array): Uint8Array {
+  if (!(data instanceof Uint8Array)) throw new TypeError("sha256Bytes expects a Uint8Array.");
   const length = data.length;
   const bitLength = length * 8;
   // Message, 0x80, zero padding, then the 64-bit big-endian bit length, rounded up to whole 64-byte blocks.

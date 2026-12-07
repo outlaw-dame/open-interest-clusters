@@ -37,6 +37,17 @@ test("sha256Bytes does not modify its input and returns a fresh array", () => {
   assert.equal(bytesToHex(sha256Bytes(data)), KNOWN[1]?.[1]);
 });
 
+test("sha256Bytes takes bytes and nothing else: no string, array, array-like or other typed array is hashed as zeros", () => {
+  const notBytes: unknown[] = ["abc", [97, 98, 99], { length: 3 }, new Uint16Array([97, 98, 99]), new Uint8ClampedArray([97, 98, 99]), new DataView(new ArrayBuffer(3)), new ArrayBuffer(3), null, undefined, 3];
+  for (const input of notBytes) {
+    assert.throws(() => sha256Bytes(input as Uint8Array), (error: unknown) => error instanceof TypeError && error.message === "sha256Bytes expects a Uint8Array.");
+  }
+  // A Node Buffer is a Uint8Array, and so is a view that does not start at the beginning of its buffer.
+  assert.equal(bytesToHex(sha256Bytes(Buffer.from("abc"))), KNOWN[1]?.[1]);
+  const shifted = new Uint8Array(enc.encode("xxabcyy").buffer, 2, 3);
+  assert.equal(bytesToHex(sha256Bytes(shifted)), KNOWN[1]?.[1]);
+});
+
 test("sha256Sync gives the same bytes as the portable implementation, for bytes and text", () => {
   for (const [input] of KNOWN.slice(0, 3)) {
     assert.deepEqual(sha256Sync(input), sha256Bytes(enc.encode(input)));
