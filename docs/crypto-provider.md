@@ -113,6 +113,10 @@ The HTTP verifier puts a time limit on every call it makes to the provider: each
 
 It has no static import. It uses `process.getBuiltinModule("node:crypto")` when that exists, and otherwise `import(specifier)` with the specifier held in a variable, which a bundler cannot follow. In a browser both fail and `createNodeCryptoProvider()` rejects with `CryptoProviderError("unavailable")`. On Node 20.11 to 20.15, which have no `getBuiltinModule`, the dynamic import is used.
 
+### Node 20.11 to 20.15 hash more slowly
+
+`process.getBuiltinModule` was added in Node v22.3.0 and v20.16.0 ([Node's `process` documentation](https://nodejs.org/api/process.html#processgetbuiltinmoduleid), checked when this was written). The package's `engines` floor is 20.11.0, so on 20.11 through 20.15 the synchronous helpers (`sha256Sync` and everything built on it: evidence content digests, embedding text hashes, candidate ids, CID and block hashing in the ATProto verifiers) cannot reach Node's native SHA-256 and use the plain JavaScript `sha256Bytes` instead. That is about 40 times slower for large inputs (39 MiB/s against 1,499 MiB/s on a 4 MiB input, measured on Node 22, so the ratio on those older versions is not measured here). The results are identical. Verifying a large ATProto repo is where it would show. The HTTP verifier is not affected, since it hashes through the provider, which finds `node:crypto` by dynamic import on those versions. Upgrading to 20.16 or later removes the cost.
+
 ## Algorithm support
 
 Measured on Node v22.23.4 with the vectors named in `tests/crypto-provider.test.ts`. "yes" means the known-answer vector verified, and a changed message, changed signature, short signature, empty signature and all-zero signature were all refused.
@@ -149,7 +153,7 @@ esbuild dist/src/index.js --bundle --platform=neutral --format=esm
 | Tree | Unresolved imports | `node:crypto` |
 | --- | --- | --- |
 | `origin/main` (23f3c70), rebuilt | 24 | 11 files |
-| This branch | 17 | 4 files |
+| `origin/main` (704a93e) with the audit fixes, esbuild 0.25.12, re-measured | 17 | 4 files |
 
 The 4 remaining `node:crypto` importers are `atproto-label-verification`, `atproto-multikey`, `atproto-repo-core` and `object-integrity-proof`. The 13 other unresolved imports are not crypto and are out of scope here: `node:timers/promises` (4), `node:fs/promises` (4), `node:path` (2), `fs/promises` (1), `node:url` (1), `node:module` (1).
 

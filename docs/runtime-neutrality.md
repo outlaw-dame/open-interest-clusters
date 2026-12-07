@@ -2,6 +2,8 @@
 
 This audit checks the repository's "runtime-neutral" claim against what the built package actually does. It covers the 0.4.0 tree at `origin/main` 23f3c70. No source files were changed. Everything below was measured on that tree unless it is marked as a reading of the code.
 
+> **Update.** The figures in this audit are a snapshot of `origin/main` 23f3c70 and are kept as they were. The crypto provider work (see [crypto-provider.md](crypto-provider.md)) has moved them: on `origin/main` 704a93e plus the audit fixes that followed it, the same two esbuild commands report 17 unresolved imports for both `platform=browser` and `platform=neutral` (24 before), 4 of them `node:crypto` (11 before). The other 13 are `node:fs/promises` (4), `node:timers/promises` (4), `node:path` (2), `fs/promises` (1), `node:module` (1) and `node:url` (1). Measured with esbuild 0.25.12 installed in a scratch directory outside the repository, against a fresh `pnpm build`.
+
 ## Summary
 
 - The package root (`@memory/open-interest-clusters`, `./dist/src/index.js`) cannot be bundled for a browser or any non-Node target. A browser bundle of the root fails with 24 unresolved Node imports, and so does a `platform=neutral` bundle.
