@@ -138,7 +138,9 @@ test("maxMatches is enforced at the limit and just over, with a truncation flag"
   const capped = resolveFederatedCategoryClaimsToCatalog(input, index, { maxMatches: 2 });
   assert.equal(capped.matches.length, 2);
   assert.equal(capped.truncated, true);
-  assert.deepEqual(capped.matches.map((match) => match.entityRef.id), ["Q638", "Q7889"], "sorted by category IRI, not input order");
+  // Which two stay is settled by the ordering rule, not by IRI order or input order. The output is still sorted.
+  assert.deepEqual(resolveFederatedCategoryClaimsToCatalog([...input].reverse(), index, { maxMatches: 2 }), capped);
+  assert.deepEqual(capped.matches.map((match) => match.categoryIri), [...capped.matches.map((match) => match.categoryIri)].sort());
   for (const bad of [0, -1, 1.5, LIMITS.hardMaxMatches + 1, "3" as unknown as number, NaN]) {
     assert.throws(() => resolveFederatedCategoryClaimsToCatalog(input, index, { maxMatches: bad }), /maxMatches/u);
   }
@@ -290,4 +292,48 @@ test("a hub with 10,000 rows and 1,024 claims naming it resolves quickly, in bou
   assert.ok(memoryGrowth < 400 * 1024 * 1024, `grew ${memoryGrowth} bytes`);
   const reversed = resolveFederatedCategoryClaimsToCatalog([...many].reverse(), index, { store, maxMatches: 64 });
   assert.deepEqual(reversed, result);
+});
+
+test("catalog limits cut by evidence: a trusted route is kept when hostile own-IRI claims fill the match limit", () => {
+  const ids = Array.from({ length: 70 }, (_, i) => `Q${900_000 + i}`);
+  const base = normalizeRecommendationCatalog(RECOMMENDATION_GLOBAL_ENTITY_CATALOG_V1);
+  const big = createRecommendationCatalogIndex({
+    ...base,
+    topics: base.topics.map((topic, position) => position === 0
+      ? { ...topic, entityRefs: [...(topic.entityRefs ?? []), ...ids.map((id) => ({ source: "wikidata" as const, id }))] }
+      : topic)
+  });
+  const hostile = ids.map((id, n) => claims([{ type: "Category", id: `https://www.wikidata.org/entity/${id}`, name: id }], `https://aaa${String(n).padStart(2, "0")}.example`)[0]!);
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://zzz.example"] });
+  const legit = claims([{ type: "Category", id: "https://zzz.example/c/music", name: "Music", exactMatch: ["https://www.wikidata.org/entity/Q638"] }], "https://zzz.example", true);
+  const result = resolveFederatedCategoryClaimsToCatalog([...hostile, ...legit], big, { store, maxMatches: 8 });
+  assert.equal(result.truncated, true);
+  assert.equal(result.matches.length, 8);
+  assert.ok(result.matches.some((match) => match.categoryIri === "https://zzz.example/c/music" && match.via === "trusted_exact_match"));
+  assert.deepEqual(resolveFederatedCategoryClaimsToCatalog([...hostile, ...legit].reverse(), big, { store, maxMatches: 8 }), result);
+});
+
+test("past the claim limit, claims with a trusted route stay and the call says it cut", () => {
+  const flood = Array.from({ length: LIMITS.maxClaims + 50 }, (_, n) => claims([{ type: "Category", id: `https://s${String(n).padStart(5, "0")}.example/c/x`, name: "x" }], `https://s${String(n).padStart(5, "0")}.example`)[0]!);
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://zzz.example"] });
+  const legit = claims([{ type: "Category", id: "https://zzz.example/c/music", name: "Music", exactMatch: ["https://www.wikidata.org/entity/Q638"] }], "https://zzz.example", true);
+  const result = resolveFederatedCategoryClaimsToCatalog([...flood, ...legit], index, { store });
+  assert.equal(result.truncated, true);
+  assert.deepEqual(result.matches.map((match) => match.entityRef.id), ["Q638"]);
+});
+
+test("the match limit gives each origin a turn: a flood from one origin does not hide a single claim from another", () => {
+  const ids = Array.from({ length: 70 }, (_, i) => `Q${900_000 + i}`);
+  const base = normalizeRecommendationCatalog(RECOMMENDATION_GLOBAL_ENTITY_CATALOG_V1);
+  const wide = createRecommendationCatalogIndex({
+    ...base,
+    topics: base.topics.map((topic, position) => position === 0
+      ? { ...topic, entityRefs: [...(topic.entityRefs ?? []), ...ids.map((id) => ({ source: "wikidata" as const, id }))] }
+      : topic)
+  });
+  const flood = claims(ids.map((id) => ({ type: "Category", id: `https://www.wikidata.org/entity/${id}`, name: id })), "https://aaa.example");
+  const quiet = claims([{ type: "Category", id: "https://www.wikidata.org/entity/Q638", name: "Music" }], "https://zzz.example");
+  const result = resolveFederatedCategoryClaimsToCatalog([...flood, ...quiet], wide, { maxMatches: 2 });
+  assert.equal(result.matches.length, 2);
+  assert.ok(result.matches.some((match) => match.entityRef.id === "Q638"));
 });

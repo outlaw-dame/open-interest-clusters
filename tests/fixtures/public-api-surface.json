@@ -454,6 +454,7 @@
     "inspectRecommendationAtprotoFirehoseFrame",
     "invalidateRecommendationEmbeddingRecord",
     "isCanonicalRecommendationEvent",
+    "isFederatedCategoryIriMapped",
     "isIssuedRecommendationEvidenceAttestation",
     "isIssuedRecommendationOriginReadReceipt",
     "isRecommendationAtprotoLabelExpired",

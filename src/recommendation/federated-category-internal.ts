@@ -1,7 +1,7 @@
 // Small helpers shared by the federated category modules. Not exported from the package index.
 
 /** Most elements read from one caller-owned array of claims or affinities. Longer arrays are refused. */
-export const FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS = 65_536;
+export const FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS = 16_384;
 
 export function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;

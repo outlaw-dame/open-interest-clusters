@@ -3,6 +3,7 @@ import type { RecommendationCatalogIndex } from "./catalog-index.js";
 import type { RecommendationCatalogEntityRef } from "./catalog.js";
 import { getFederatedCategoryWikidataId, type RecommendationFederatedCategoryClaim } from "./federated-category-claims.js";
 import { FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS, compareText, snapshotArray } from "./federated-category-internal.js";
+import { orderFederatedCategoryItems, selectFederatedCategoryClaims } from "./federated-category-order.js";
 import {
   getFederatedCategoryRelations,
   getTrustedFederatedCategoryExactMatches,
@@ -18,7 +19,9 @@ export const RECOMMENDATION_FEDERATED_CATEGORY_CATALOG_LIMITS = Object.freeze({
   defaultMaxMatches: 16,
   hardMaxMatches: 64,
   /** Distinct Wikidata ids looked up per call, whatever the claim count. */
-  maxLookups: 128
+  maxLookups: 128,
+  /** Claims resolved per call. Extra claims are left out by the rule in `docs/phase9-federated-categories.md`. */
+  maxClaims: 1_024
 });
 
 export const RECOMMENDATION_FEDERATED_CATEGORY_CATALOG_RELATIONS = ["same", "broader"] as const;
@@ -56,6 +59,20 @@ const LIMITS = RECOMMENDATION_FEDERATED_CATEGORY_CATALOG_LIMITS;
 // different routes, the most direct route (same before broader, own IRI before a trusted claim, before a table hop) is reported, whatever order the claims arrived in.
 const VIA_ORDER = { none: 0, own_iri: 1, trusted_exact_match: 2, mapping_exact_match: 3 } as const;
 
+interface CatalogCandidate {
+  categoryIri: string;
+  origin: string;
+  id: string;
+  relation: RecommendationFederatedCategoryCatalogRelation;
+  via?: RecommendationFederatedCategoryCatalogMatch["via"];
+}
+
+// Within one category and entity, "same" beats "broader", then the more direct route wins, then the smaller origin.
+function compareCandidates(left: CatalogCandidate, right: CatalogCandidate): number {
+  return (left.relation === right.relation ? 0 : left.relation === "same" ? -1 : 1) ||
+    VIA_ORDER[left.via ?? "none"] - VIA_ORDER[right.via ?? "none"] || compareText(left.origin, right.origin);
+}
+
 function boundedMaxMatches(value: unknown): number {
   if (value === undefined) return LIMITS.defaultMaxMatches;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > LIMITS.hardMaxMatches) {
@@ -91,13 +108,20 @@ export function resolveFederatedCategoryClaimsToCatalog(
   // One resolution per distinct (category IRI, trusted targets): claims that repeat a category give
   // the store the same question, so it is asked once.
   const resolved = new Map<string, ReturnType<typeof getFederatedCategoryRelations>>();
-  const candidates: Array<{
-    categoryIri: string;
-    id: string;
-    relation: RecommendationFederatedCategoryCatalogRelation;
-    via?: RecommendationFederatedCategoryCatalogMatch["via"];
-  }> = [];
-  for (const claim of ordered) {
+  // Past the claim limit, which claims stay is decided by evidence and fair share, not by the
+  // order the publishers chose for their IRIs. See federated-category-order.ts.
+  const selected = selectFederatedCategoryClaims(ordered, store, LIMITS.maxClaims);
+  if (selected.truncated) truncated = true;
+
+  const best = new Map<string, CatalogCandidate>();
+  const consider = (candidate: CatalogCandidate): void => {
+    const key = `${candidate.categoryIri}\u0000${candidate.id}`;
+    const current = best.get(key);
+    // The same claim passed twice, or two objects tagged with one category IRI, count once. The most
+    // direct route wins, and the smaller origin settles a tie, whatever order the claims arrived in.
+    if (current === undefined || compareCandidates(candidate, current) < 0) best.set(key, candidate);
+  };
+  for (const claim of selected.claims) {
     // Throws on anything that is not a claim made by the normalizer.
     const key = JSON.stringify([claim.categoryIri, getTrustedFederatedCategoryExactMatches(claim, store)]);
     let relations = resolved.get(key);
@@ -108,27 +132,23 @@ export function resolveFederatedCategoryClaimsToCatalog(
     if (relations.truncated) truncated = true;
     for (const identity of relations.same) {
       const id = getFederatedCategoryWikidataId(identity.iri);
-      if (id !== null) candidates.push({ categoryIri: claim.categoryIri, id, relation: "same", via: identity.via });
+      if (id !== null) consider({ categoryIri: claim.categoryIri, origin: claim.publisherOrigin, id, relation: "same", via: identity.via });
     }
     for (const broader of relations.broader) {
       const id = getFederatedCategoryWikidataId(broader.iri);
-      if (id !== null) candidates.push({ categoryIri: claim.categoryIri, id, relation: "broader" });
+      if (id !== null) consider({ categoryIri: claim.categoryIri, origin: claim.publisherOrigin, id, relation: "broader" });
     }
   }
 
   const lookups = new Map<string, ReturnType<typeof resolveRecommendationCatalogEntityFromIndex>>();
   const matches: RecommendationFederatedCategoryCatalogMatch[] = [];
-  const seen = new Set<string>();
-  for (const candidate of candidates.sort((left, right) =>
-    // Within one claim an entity is either "same" or "broader", never both. Two claims that share
-    // an IRI can differ, so "same" is ordered first and wins.
-    compareText(left.categoryIri, right.categoryIri) || compareText(left.id, right.id) ||
-    (left.relation === right.relation ? 0 : left.relation === "same" ? -1 : 1) || VIA_ORDER[left.via ?? "none"] - VIA_ORDER[right.via ?? "none"]
-  )) {
-    // The same claim passed twice, or two objects tagged with one category IRI, count once.
-    const key = `${candidate.categoryIri}\u0000${candidate.id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+  // Limits cut from the end of this order: trusted and mapped routes first, then fair share by origin.
+  const ordering = orderFederatedCategoryItems([...best.values()], (candidate) => ({
+    tier: candidate.via === "trusted_exact_match" || candidate.via === "mapping_exact_match" ? 0 : candidate.via === "own_iri" ? 1 : 2,
+    origin: candidate.origin,
+    id: `${candidate.categoryIri}\u0000${candidate.id}`
+  }));
+  for (const candidate of ordering) {
     if (!lookups.has(candidate.id)) {
       if (lookups.size >= LIMITS.maxLookups) {
         truncated = true;
@@ -151,6 +171,7 @@ export function resolveFederatedCategoryClaimsToCatalog(
       canonicalTagIds: resolution.canonicalTagIds
     }));
   }
+  matches.sort((left, right) => compareText(left.categoryIri, right.categoryIri) || compareText(left.entityRef.id, right.entityRef.id));
 
   return Object.freeze({ matches: Object.freeze(matches), truncated });
 }

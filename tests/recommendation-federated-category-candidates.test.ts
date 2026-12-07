@@ -150,13 +150,14 @@ test("the caller's claim array is not reordered or kept", () => {
   assert.deepEqual(input.map((claim) => claim.categoryIri), before);
 });
 
-test("bounds: claims over the limit are cut in sorted order and flagged", () => {
+test("bounds: claims over the limit are cut by the ordering rule, not by IRI order, and flagged", () => {
   const many = Array.from({ length: LIMITS.maxClaims + 1 }, (_, i) =>
     claims([tag(`https://flood.example/c/${String(i).padStart(5, "0")}`, { name: `t${i}` })], "https://flood.example")[0]!);
   const result = resolveFederatedCategoryAffinity(many, { index });
   assert.equal(result.truncated, true);
   assert.equal(result.affinities.length, LIMITS.maxAffinities);
-  assert.equal(result.affinities[0]!.categoryIri, "https://flood.example/c/00000");
+  assert.deepEqual(resolveFederatedCategoryAffinity([...many].reverse(), { index }), result, "arrival order does not matter");
+  assert.deepEqual(result.affinities.map((entry) => entry.categoryIri), result.affinities.map((entry) => entry.categoryIri).sort());
   const atLimit = resolveFederatedCategoryAffinity(many.slice(0, LIMITS.maxAffinities), { index });
   assert.equal(atLimit.truncated, false);
   assert.equal(atLimit.affinities.length, LIMITS.maxAffinities);
@@ -240,16 +241,22 @@ test("no network, and nothing from a profile, signal or consent record goes in o
   }
 });
 
-test("bounds: unusable claims fill the claim limit, so a usable one past it is not read", () => {
+test("bounds: unusable claims fill the claim limit, and a claim with better evidence past it still stays", () => {
   const filler = Array.from({ length: LIMITS.maxClaims }, (_, i) =>
     claims([tag(`https://flood.example/a/${String(i).padStart(5, "0")}`, { name: "12345" })], "https://flood.example")[0]!);
   const late = claims([tag("https://flood.example/z/jazz", { name: "Jazz" })], "https://flood.example")[0]!;
   const result = resolveFederatedCategoryAffinity([late, ...filler], { index });
-  assert.deepEqual(result.affinities, []);
   assert.equal(result.truncated, true);
+  // Exactly one of the 1,025 claims is left out, and whichever one it is does not depend on the order they arrive in.
+  assert.deepEqual(resolveFederatedCategoryAffinity([...filler, late].reverse(), { index }), result);
   const withRoom = resolveFederatedCategoryAffinity([late, ...filler.slice(1)], { index });
   assert.deepEqual(withRoom.affinities.map((entry) => entry.tags), [["jazz"]]);
   assert.equal(withRoom.truncated, false);
+  // A claim whose own IRI is a catalog entity ranks above the unusable ones, so it is never the one left out.
+  const music = claims([{ type: "Category", id: "https://www.wikidata.org/entity/Q638", name: "Music" }], "https://flood.example")[0]!;
+  const kept = resolveFederatedCategoryAffinity([...filler, music], { index });
+  assert.equal(kept.truncated, true);
+  assert.deepEqual(kept.affinities.map((entry) => entry.entityIds), [["wikidata:Q638"]]);
 });
 
 test("bounds: label tokens from several publishers of one category are capped too", () => {
@@ -344,4 +351,62 @@ test("candidate options are read once each, so a getter cannot pass validation a
   const [candidate] = buildFederatedCategoryTopicCandidates(affinities, options);
   assert.equal(reads, 1);
   assert.equal(candidate?.provenance[0]?.trustBoundary, "remote_provider");
+});
+
+test("160 hostile categories from ten origins cannot push a legitimate trusted category out of the 64 places", () => {
+  // The hostile IRIs and origins sort before the legitimate ones, which is what used to cut it.
+  const hostile = Array.from({ length: 160 }, (_, n) =>
+    claims([tag(`https://a${String(n % 10)}.example/c/${String(n).padStart(3, "0")}`, { name: `Hostile${n}` })], `https://a${String(n % 10)}.example`)[0]!);
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://zzz.example"] });
+  const legit = claims([tag("https://zzz.example/c/music", { name: "Music", exactMatch: ["https://www.wikidata.org/entity/Q638"] })], "https://zzz.example", true);
+  const result = resolveFederatedCategoryAffinity([...hostile, ...legit], { index, store });
+  assert.equal(result.truncated, true);
+  assert.equal(result.affinities.length, LIMITS.maxAffinities);
+  const kept = result.affinities.find((entry) => entry.categoryIri === "https://zzz.example/c/music");
+  assert.deepEqual(kept?.entityIds, ["wikidata:Q638"]);
+  assert.deepEqual(resolveFederatedCategoryAffinity([...hostile, ...legit].reverse(), { index, store }), result);
+});
+
+test("with no trust at all, one flooding origin still leaves a place for each quiet origin", () => {
+  const flood = Array.from({ length: 200 }, (_, n) => claims([tag(`https://aaa.example/c/${String(n).padStart(3, "0")}`, { name: `Flood${n}` })], "https://aaa.example")[0]!);
+  const quiet = Array.from({ length: 20 }, (_, n) => claims([tag(`https://q${String(n).padStart(2, "0")}.example/c/jazz`, { name: `Quiet${n}` })], `https://q${String(n).padStart(2, "0")}.example`)[0]!);
+  const result = resolveFederatedCategoryAffinity([...flood, ...quiet], { index });
+  assert.equal(result.affinities.length, LIMITS.maxAffinities);
+  assert.equal(result.affinities.filter((entry) => entry.categoryIri.startsWith("https://q")).length, 20);
+  assert.equal(result.affinities.filter((entry) => entry.categoryIri.startsWith("https://aaa.example/")).length, LIMITS.maxAffinities - 20);
+});
+
+test("the same flood past the claim limit cannot push out a trusted claim either", () => {
+  const flood = Array.from({ length: LIMITS.maxClaims + 200 }, (_, n) => claims([tag(`https://s${String(n).padStart(5, "0")}.example/c/x`, { name: `Flood${n}` })], `https://s${String(n).padStart(5, "0")}.example`)[0]!);
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://zzz.example"] });
+  const legit = claims([tag("https://zzz.example/c/music", { name: "Music", exactMatch: ["https://www.wikidata.org/entity/Q638"] })], "https://zzz.example", true);
+  const result = resolveFederatedCategoryAffinity([...flood, ...legit], { index, store });
+  assert.ok(result.affinities.some((entry) => entry.categoryIri === "https://zzz.example/c/music" && entry.entityIds[0] === "wikidata:Q638"));
+});
+
+test("160 hostile categories from 160 different origins still lose to a trusted route, because evidence ranks before turns", () => {
+  const hostile = Array.from({ length: 160 }, (_, n) =>
+    claims([tag(`https://a${String(n).padStart(3, "0")}.example/c/x`, { name: `Hostile${n}` })], `https://a${String(n).padStart(3, "0")}.example`)[0]!);
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://zzz.example"] });
+  const legit = claims([tag("https://zzz.example/c/music", { name: "Music", exactMatch: ["https://www.wikidata.org/entity/Q638"] })], "https://zzz.example", true);
+  const result = resolveFederatedCategoryAffinity([...hostile, ...legit], { index, store });
+  assert.equal(result.affinities.length, LIMITS.maxAffinities);
+  assert.ok(result.affinities.some((entry) => entry.categoryIri === "https://zzz.example/c/music" && entry.entityIds[0] === "wikidata:Q638"));
+});
+
+test("a trusted route outranks a bare catalog IRI when both compete for the last places", () => {
+  const ids = Array.from({ length: 70 }, (_, i) => `Q${900_000 + i}`);
+  const wide = createRecommendationCatalogIndex({
+    ...base,
+    topics: base.topics.map((topic, position) => position === 0
+      ? { ...topic, entityRefs: [...(topic.entityRefs ?? []), ...ids.map((id) => ({ source: "wikidata" as const, id }))] }
+      : topic)
+  });
+  // Seventy categories whose own IRI is a catalog entity, each from its own origin, so only evidence can separate them.
+  const bare = ids.map((id, n) => claims([{ type: "Category", id: `https://www.wikidata.org/entity/${id}`, name: id }], `https://b${String(n).padStart(2, "0")}.example`)[0]!);
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://zzz.example"] });
+  const legit = claims([tag("https://zzz.example/c/music", { name: "Music", exactMatch: ["https://www.wikidata.org/entity/Q638"] })], "https://zzz.example", true);
+  const result = resolveFederatedCategoryAffinity([...bare, ...legit], { index: wide, store });
+  assert.equal(result.affinities.length, LIMITS.maxAffinities);
+  assert.ok(result.affinities.some((entry) => entry.categoryIri === "https://zzz.example/c/music"));
 });

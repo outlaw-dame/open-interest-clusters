@@ -12,6 +12,7 @@ import {
   type RecommendationFederatedCategoryClaim
 } from "./federated-category-claims.js";
 import { FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS, compareText, snapshotArray } from "./federated-category-internal.js";
+import { orderFederatedCategoryItems, selectFederatedCategoryClaims } from "./federated-category-order.js";
 import type { RecommendationFederatedCategoryTrustStore } from "./federated-category-trust.js";
 import type { RecommendationInterestTarget } from "./interest-signal.js";
 import type { RecommendationSourceTrustBoundary } from "./source-adapter.js";
@@ -22,7 +23,7 @@ import type { RecommendationSourceTrustBoundary } from "./source-adapter.js";
 // hides, ranks down or gates anything, because FEP-2fa1 forbids a category from acting that way.
 
 export const RECOMMENDATION_FEDERATED_CATEGORY_AFFINITY_LIMITS = Object.freeze({
-  /** Claims looked at per call, in sorted order. The rest are counted in `truncated`. */
+  /** Claims looked at per call. Which ones stay is decided by evidence and fair share. The rest are counted in `truncated`. */
   maxClaims: 1_024,
   /** Categories returned per call. */
   maxAffinities: 64,
@@ -114,13 +115,14 @@ export function resolveFederatedCategoryAffinity(
   for (const claim of snapshot) {
     if (!isRecommendationFederatedCategoryClaim(claim)) throw new TypeError("Invalid federated category claim.");
   }
-  let truncated = snapshot.length > LIMITS.maxClaims;
-  const sortedClaims = snapshot
-    .sort((left, right) =>
-      compareText(left.categoryIri, right.categoryIri) || compareText(left.publisherOrigin, right.publisherOrigin) ||
-      compareText(JSON.stringify(left.labels), JSON.stringify(right.labels))
-    )
-    .slice(0, LIMITS.maxClaims);
+  // Claims past the limit are left out by evidence and fair share, never by the order of the IRIs
+  // the publishers picked. The kept claims are then sorted, so nothing below depends on arrival order.
+  const selected = selectFederatedCategoryClaims(snapshot, store, LIMITS.maxClaims);
+  let truncated = selected.truncated;
+  const sortedClaims = selected.claims.sort((left, right) =>
+    compareText(left.categoryIri, right.categoryIri) || compareText(left.publisherOrigin, right.publisherOrigin) ||
+    compareText(JSON.stringify(left.labels), JSON.stringify(right.labels))
+  );
 
   const catalog = resolveFederatedCategoryClaimsToCatalog(sortedClaims, index, {
     maxMatches: 64,
@@ -132,7 +134,7 @@ export function resolveFederatedCategoryAffinity(
   const byIri = new Map<string, RecommendationFederatedCategoryClaim[]>();
   for (const claim of sortedClaims) byIri.set(claim.categoryIri, [...(byIri.get(claim.categoryIri) ?? []), claim]);
 
-  const affinities: RecommendationFederatedCategoryAffinity[] = [];
+  const entries: Array<{ affinity: RecommendationFederatedCategoryAffinity; tier: number }> = [];
   for (const [categoryIri, group] of byIri) {
     const publishers = new Map<string, boolean>();
     for (const claim of group) {
@@ -167,11 +169,23 @@ export function resolveFederatedCategoryAffinity(
       tags: Object.freeze([...tags].sort(compareText).slice(0, LIMITS.maxTagsPerCategory))
     });
     affinityBrand.add(affinity);
-    affinities.push(affinity);
+    // The catalog keeps at most 64 matches, so at most 64 categories can have one. A category the
+    // catalog knows therefore always fits, and the cut below only ever drops label-only categories.
+    const tier = matches.length > 0 ? 0 : 1;
+    entries.push({ affinity, tier });
   }
 
-  if (affinities.length > LIMITS.maxAffinities) truncated = true;
-  return Object.freeze({ affinities: Object.freeze(affinities.slice(0, LIMITS.maxAffinities)), truncated });
+  let kept = entries;
+  if (entries.length > LIMITS.maxAffinities) {
+    truncated = true;
+    kept = orderFederatedCategoryItems(entries, (entry) => ({
+      tier: entry.tier,
+      origin: entry.affinity.publishers[0]?.origin ?? "",
+      id: entry.affinity.categoryIri
+    })).slice(0, LIMITS.maxAffinities);
+  }
+  const affinities = kept.map((entry) => entry.affinity).sort((left, right) => compareText(left.categoryIri, right.categoryIri));
+  return Object.freeze({ affinities: Object.freeze(affinities), truncated });
 }
 
 function requireAffinity(value: unknown): RecommendationFederatedCategoryAffinity {

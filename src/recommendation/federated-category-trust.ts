@@ -224,6 +224,14 @@ export function getTrustedFederatedCategoryExactMatches(
 }
 
 /**
+ * True when the operator's table has an `exactMatch` row for this IRI, on either side. It says
+ * nothing about any claim, only that the operator has written something about this category.
+ */
+export function isFederatedCategoryIriMapped(iri: string, store?: RecommendationFederatedCategoryTrustStore): boolean {
+  return storeInternals(store).exact.has(iri);
+}
+
+/**
  * Rows of the local table that start at any of `from`, deduplicated and sorted. A hub with ten
  * thousand rows contributes at most `maxRelationResults` of them per IRI, so the work for one
  * claim is bounded by the limit and not by the size of the table.
