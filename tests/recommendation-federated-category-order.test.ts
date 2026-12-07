@@ -47,7 +47,7 @@ test("the order does not depend on the order of the input, and equal items are i
   assert.deepEqual(orderFederatedCategoryItems([], key), []);
 });
 
-test("claims: trusted and mapped routes rank above a bare Wikidata IRI, which ranks above anything else", () => {
+test("claims: a trusted route ranks above a mapped IRI its owner claims, then a bare Wikidata IRI, then anything else", () => {
   const store = createFederatedCategoryTrustStore({
     trustedVocabularyOrigins: ["https://trusted.example"],
     mappings: [{ subject: "https://mapped.example/c/jazz", predicate: "exactMatch", object: "https://www.wikidata.org/entity/Q8341" }]
@@ -56,11 +56,15 @@ test("claims: trusted and mapped routes rank above a bare Wikidata IRI, which ra
     normalizeActivityPubCategoryTags([{ type: "Category", id, name: "x", ...extra }], { publisherOrigin: origin, publisherOriginAuthenticated: authenticated }).claims[0]!;
   const trusted = make("https://trusted.example/c/m", "https://trusted.example", true, { exactMatch: ["https://www.wikidata.org/entity/Q638"] });
   const unauthenticated = make("https://trusted.example/c/m", "https://trusted.example", false, { exactMatch: ["https://www.wikidata.org/entity/Q638"] });
-  const mapped = make("https://mapped.example/c/jazz", "https://anyone.example", false);
+  const mapped = make("https://mapped.example/c/jazz", "https://mapped.example", false);
+  const mappedByStranger = make("https://mapped.example/c/jazz", "https://anyone.example", false);
   const wikidata = make("https://www.wikidata.org/entity/Q638", "https://anyone.example", false);
   const plain = make("https://anyone.example/c/plain", "https://anyone.example", false);
-  assert.deepEqual([trusted, mapped, wikidata, plain, unauthenticated].map((claim) => getFederatedCategoryClaimTier(claim, store)), [0, 0, 1, 2, 2]);
-  assert.equal(getFederatedCategoryClaimTier(trusted, undefined), 2, "an empty store trusts and maps nothing");
+  assert.deepEqual(
+    [trusted, mapped, wikidata, plain, unauthenticated, mappedByStranger].map((claim) => getFederatedCategoryClaimTier(claim, store)),
+    [0, 1, 2, 3, 3, 3]
+  );
+  assert.equal(getFederatedCategoryClaimTier(trusted, undefined), 3, "an empty store trusts and maps nothing");
 });
 
 test("selecting claims keeps everything at the limit and flags only when something was left out", () => {
@@ -107,4 +111,24 @@ test("claims: past the limit, one flooding origin leaves a place for each quiet 
   const kept = selectFederatedCategoryClaims([...flood, ...quiet], undefined, 1_024);
   assert.ok(quiet.every((claim) => kept.claims.includes(claim)));
   assert.equal(kept.claims.filter((claim) => claim.publisherOrigin === "https://aaa.example").length, 1_024 - 100);
+});
+
+test("claims: past the limit, a trusted route stays among more origins than there are places that all name one mapped IRI", () => {
+  const mappedIri = "https://mapped.example/c/music";
+  const store = createFederatedCategoryTrustStore({
+    trustedVocabularyOrigins: ["https://zzz-trusted.example"],
+    mappings: [{ subject: mappedIri, predicate: "exactMatch", object: "https://www.wikidata.org/entity/Q638" }]
+  });
+  const hostile = Array.from({ length: 1_100 }, (_, n) => {
+    const origin = `https://a${String(n).padStart(4, "0")}.example`;
+    return normalizeActivityPubCategoryTags([{ type: "Category", id: mappedIri, name: "x" }], { publisherOrigin: origin }).claims[0]!;
+  });
+  const legit = normalizeActivityPubCategoryTags(
+    [{ type: "Category", id: "https://zzz-trusted.example/c/music", name: "Music", exactMatch: ["https://www.wikidata.org/entity/Q638"] }],
+    { publisherOrigin: "https://zzz-trusted.example", publisherOriginAuthenticated: true }
+  ).claims[0]!;
+  const kept = selectFederatedCategoryClaims([...hostile, legit], store, 1_024);
+  assert.equal(kept.claims.length, 1_024);
+  assert.ok(kept.claims.includes(legit));
+  assert.equal(kept.truncated, true);
 });

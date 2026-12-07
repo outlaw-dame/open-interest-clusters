@@ -10,8 +10,10 @@ import {
 // Which claims, matches and categories survive a limit. A publisher picks its own category IRIs and
 // origins, so neither plain IRI order nor arrival order may decide who gets cut. The rule, in order:
 //
-//   1. Evidence route. Tier 0 is a trusted `exactMatch` or an IRI the operator's table maps. Tier 1
-//      is an IRI that is already a Wikidata entity. Tier 2 is everything else.
+//   1. Evidence route. Tier 0 is a trusted `exactMatch`, which needs an authenticated publisher on
+//      the trusted list that owns its category id. Tier 1 is an IRI the operator's table maps, claimed
+//      by the origin that owns it. Tier 2 is an IRI that is already a Wikidata entity. Tier 3 is
+//      everything else. A claim that merely names a mapped IRI it does not own is not tier 1.
 //   2. Fair share. Inside a tier, origins take turns, one item each per round, so one origin that
 //      floods a tier can fill at most its share of the places.
 //   3. Within one origin, a hash of the item with a fixed salt, then the text itself. The hash only
@@ -68,8 +70,9 @@ export function getFederatedCategoryClaimTier(
   claim: RecommendationFederatedCategoryClaim,
   store: RecommendationFederatedCategoryTrustStore | undefined
 ): number {
-  if (getTrustedFederatedCategoryExactMatches(claim, store).length > 0 || isFederatedCategoryIriMapped(claim.categoryIri, store)) return 0;
-  return getFederatedCategoryWikidataId(claim.categoryIri) === null ? 2 : 1;
+  if (getTrustedFederatedCategoryExactMatches(claim, store).length > 0) return 0;
+  if (claim.idOnPublisherOrigin && isFederatedCategoryIriMapped(claim.categoryIri, store)) return 1;
+  return getFederatedCategoryWikidataId(claim.categoryIri) === null ? 3 : 2;
 }
 
 /**
