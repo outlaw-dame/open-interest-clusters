@@ -2,7 +2,10 @@ import type { KeyObject } from "node:crypto";
 import { resolveDefaultCryptoProvider } from "../runtime/crypto-provider-default.js";
 import {
   CryptoProviderError,
+  DEFAULT_CRYPTO_TIMEOUT_MS,
+  MAX_CRYPTO_TIMEOUT_MS,
   guardCryptoProvider,
+  withCryptoTimeout,
   type CryptoHashAlgorithm,
   type CryptoProvider,
   type CryptoPublicKey,
@@ -71,7 +74,8 @@ export const RECOMMENDATION_HTTP_SIGNATURE_FAILURES = [
   "body_not_bound",
   "missing_nonce",
   "replayed",
-  "signature_mismatch"
+  "signature_mismatch",
+  "provider_timeout"
 ] as const;
 export type RecommendationHttpSignatureFailure = typeof RECOMMENDATION_HTTP_SIGNATURE_FAILURES[number];
 
@@ -169,6 +173,14 @@ export interface RecommendationHttpSignaturePolicy {
    * makes the signature fail, never pass.
    */
   cryptoProvider?: CryptoProvider;
+  /**
+   * How long each call to the crypto provider (a hash, a key import, a signature check) may take, in
+   * milliseconds. Default 10,000, at most 60,000. A provider that does not answer in time makes the
+   * signature fail as `provider_timeout`, and a late answer is ignored. A verification makes a handful
+   * of such calls, so the total is bounded but can be several times this value. It does not cover
+   * `resolveKey` or `acceptNonce`, which are yours to bound.
+   */
+  cryptoTimeoutMs?: number;
 }
 
 export interface RecommendationHttpSignatureVerified {
@@ -396,6 +408,10 @@ function componentValue(message: NormalizedMessage, item: SfItem): string {
 // ---------------------------------------------------------------------------------------------
 // Digests
 
+function isTimeout(error: unknown): boolean {
+  return error instanceof CryptoProviderError && error.code === "timeout";
+}
+
 function constantTimeEqual(crypto: CryptoProvider, a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
@@ -403,9 +419,9 @@ function constantTimeEqual(crypto: CryptoProvider, a: Uint8Array, b: Uint8Array)
 async function sha(crypto: CryptoProvider, algorithm: CryptoHashAlgorithm, body: Uint8Array): Promise<Uint8Array> {
   try {
     return await crypto.digest(algorithm, body);
-  } catch {
+  } catch (error) {
     // A provider that cannot hash is not a digest mismatch, but it must never read as a match either.
-    return refuse("invalid_input");
+    return refuse(isTimeout(error) ? "provider_timeout" : "invalid_input");
   }
 }
 
@@ -477,6 +493,7 @@ async function toPublicKey(input: unknown, crypto: CryptoProvider): Promise<Cryp
   try {
     return await crypto.importPublicKey(keyInput);
   } catch (error) {
+    if (isTimeout(error)) return refuse("provider_timeout");
     return refuse(error instanceof CryptoProviderError && error.code === "unsupported" ? "unsupported_algorithm" : "invalid_key");
   }
 }
@@ -520,7 +537,9 @@ async function verifyPrimitive(crypto: CryptoProvider, prepared: PreparedKey, da
   if ((prepared.algorithm === "ed25519" || prepared.algorithm === "ecdsa-p256-sha256") && signature.length !== 64) return false;
   try {
     return await crypto.verifySignature(signatureScheme(prepared.algorithm), prepared.key, data, signature);
-  } catch {
+  } catch (error) {
+    // The guard turns a provider's own failure into false. A timeout is the one error that gets through, and it is its own reason.
+    if (isTimeout(error)) return refuse("provider_timeout");
     return false;
   }
 }
@@ -541,6 +560,7 @@ interface NormalizedPolicy {
   minRsaBits: number;
   /** Guarded provider, or undefined to use the default. */
   crypto: CryptoProvider | undefined;
+  cryptoTimeoutMs: number;
   // Read once, up front. The caller's policy object may change while this call is waiting on a key or a store.
   requireBodyDigest: boolean;
   requireNonce: boolean;
@@ -588,10 +608,12 @@ function normalizePolicy(policy: RecommendationHttpSignaturePolicy): NormalizedP
       return refuse("invalid_input");
     }
   }
+  const cryptoTimeoutMs = policy.cryptoTimeoutMs ?? DEFAULT_CRYPTO_TIMEOUT_MS;
+  if (!Number.isSafeInteger(cryptoTimeoutMs) || cryptoTimeoutMs < 1 || cryptoTimeoutMs > MAX_CRYPTO_TIMEOUT_MS) refuse("invalid_input");
   const resolveKey = policy.resolveKey;
   return {
     nowMs: Date.parse(nowIso), nowIso, standards, required, algorithms: new Set(algorithms),
-    label: policy.label, maxAgeMs, skewMs, requireCreated: policy.requireCreated ?? true, minRsaBits, crypto,
+    label: policy.label, maxAgeMs, skewMs, requireCreated: policy.requireCreated ?? true, minRsaBits, crypto, cryptoTimeoutMs,
     requireBodyDigest: policy.requireBodyDigest === true,
     requireNonce: policy.requireNonce === true,
     acceptNonce: policy.acceptNonce,
@@ -865,7 +887,7 @@ export async function verifyRecommendationHttpMessageSignature(
     if (!p.standards.has(standard)) refuse("unsupported_standard");
     let crypto: CryptoProvider;
     try {
-      crypto = p.crypto ?? await resolveDefaultCryptoProvider();
+      crypto = withCryptoTimeout(p.crypto ?? await resolveDefaultCryptoProvider(), p.cryptoTimeoutMs);
     } catch {
       return refuse("invalid_input");
     }

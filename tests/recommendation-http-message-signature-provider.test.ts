@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import {
   type RecommendationHttpSignaturePolicy,
   type RecommendationHttpSignatureResolvedKey
 } from "../src/recommendation/http-message-signature.js";
-import { guardCryptoProvider, type CryptoProvider } from "../src/runtime/crypto-provider.js";
+import { DEFAULT_CRYPTO_TIMEOUT_MS, MAX_CRYPTO_TIMEOUT_MS, guardCryptoProvider, type CryptoProvider } from "../src/runtime/crypto-provider.js";
 import { createNodeCryptoProvider } from "../src/runtime/crypto-provider-node.js";
 import { createWebCryptoProvider } from "../src/runtime/crypto-provider-webcrypto.js";
 
@@ -364,4 +364,117 @@ test("resolveKey still sees the policy as `this`", async () => {
 test("a guarded provider can be passed in directly and gives the same answer", async () => {
   const result = await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(guardCryptoProvider(nodeProvider), ED));
   assert.equal(result.verified, true);
+});
+
+// --- a provider that never answers ----------------------------------------------------------------------
+
+const never = (): Promise<never> => new Promise<never>(() => {});
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("a provider whose verifySignature never settles ends as provider_timeout, in the time asked for", async () => {
+  const started = Date.now();
+  const result = await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(broken({ verifySignature: never }), ED, { cryptoTimeoutMs: 40 }));
+  assert.equal(reason(result), "provider_timeout");
+  assert.ok(Date.now() - started < 5_000);
+});
+
+test("a provider whose importPublicKey never settles ends as provider_timeout", async () => {
+  const result = await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(broken({ importPublicKey: never }), ED, { cryptoTimeoutMs: 40 }));
+  assert.equal(reason(result), "provider_timeout");
+});
+
+test("a provider whose digest never settles ends as provider_timeout, for both standards", async () => {
+  const hangs = broken({ digest: never });
+  const rfc = await verifyRecommendationHttpMessageSignature(request("sig-b22"), policy(hangs, PSS, { cryptoTimeoutMs: 40, requiredComponents: { rfc9421: ["content-digest"] } }));
+  assert.equal(reason(rfc), "provider_timeout");
+  const cavage = await verifyRecommendationHttpMessageSignature(
+    cavageMessage(`keyId="Test",algorithm="rsa-sha256",headers="(request-target) host date digest",signature="${V.cavage.basic}"`),
+    cavagePolicy(hangs, { cryptoTimeoutMs: 40, requiredComponents: { cavage: ["digest"] } })
+  );
+  assert.equal(reason(cavage), "provider_timeout");
+});
+
+test("a late answer is dropped: a verify that would have said true after the timeout does not turn the result into a pass", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (error: unknown): void => { unhandled.push(error); };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    let lateAnswers = 0;
+    const late = broken({ verifySignature: async () => { await pause(120); lateAnswers += 1; return true; } });
+    const lateFailure = broken({ verifySignature: async () => { await pause(120); lateAnswers += 1; throw new Error("late"); } });
+    for (const provider of [late, lateFailure]) {
+      const result = await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(provider, ED, { cryptoTimeoutMs: 30 }));
+      assert.equal(reason(result), "provider_timeout");
+    }
+    await pause(300);
+    assert.equal(lateAnswers, 2);
+    await pause(20);
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("timers are cleared once the provider has answered, and none is left after a timeout", async () => {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const MARK = 4_321;
+  const live = new Set<unknown>();
+  let created = 0;
+  (globalThis as { setTimeout: unknown }).setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+    const handle = (realSet as (...a: unknown[]) => unknown)(fn, ms, ...rest);
+    if (ms === MARK) { created += 1; live.add(handle); }
+    return handle;
+  }) as typeof setTimeout;
+  (globalThis as { clearTimeout: unknown }).clearTimeout = ((handle: Parameters<typeof clearTimeout>[0]) => {
+    live.delete(handle);
+    (realClear as (h: unknown) => void)(handle);
+  }) as typeof clearTimeout;
+  try {
+    for (const [, provider] of PROVIDERS) {
+      const result = await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(provider, ED, { cryptoTimeoutMs: MARK }));
+      assert.equal(result.verified, true);
+    }
+    assert.ok(created >= 3, "a timer was set around the provider calls");
+    assert.equal(live.size, 0);
+    // A call that fails (here: a private key, refused by the provider) clears its timer too.
+    const privatePem = generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }) as string;
+    const before = created;
+    const refused = await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(nodeProvider, { "test-key-ed25519": { key: privatePem } }, { cryptoTimeoutMs: MARK }));
+    assert.equal(reason(refused), "invalid_key");
+    assert.equal(created, before, "a private PEM is refused before the provider is called");
+    const wrongKey = await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(broken({ importPublicKey: () => { throw new Error("no"); } }), ED, { cryptoTimeoutMs: MARK }));
+    assert.equal(reason(wrongKey), "invalid_key");
+    assert.ok(created > before);
+    assert.equal(live.size, 0);
+  } finally {
+    globalThis.setTimeout = realSet;
+    globalThis.clearTimeout = realClear;
+  }
+});
+
+test("the default limit is 10 seconds, and it is the policy's to change", async (t) => {
+  assert.equal(DEFAULT_CRYPTO_TIMEOUT_MS, 10_000);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let settled: string | undefined;
+  const pending = verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(broken({ verifySignature: never }), ED)).then((result) => { settled = reason(result); });
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(DEFAULT_CRYPTO_TIMEOUT_MS - 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, undefined);
+  t.mock.timers.tick(1);
+  await pending;
+  assert.equal(settled, "provider_timeout");
+  mock.timers.reset();
+});
+
+test("cryptoTimeoutMs must be a whole number of milliseconds from 1 to 60,000", async () => {
+  assert.equal(MAX_CRYPTO_TIMEOUT_MS, 60_000);
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 60_001, "10", {}]) {
+    const result = await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(nodeProvider, ED, { cryptoTimeoutMs: bad as never }));
+    assert.equal(reason(result), "invalid_input", String(bad));
+  }
+  for (const good of [1, 250, 60_000]) {
+    assert.equal((await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(nodeProvider, ED, { cryptoTimeoutMs: good }))).verified, true, String(good));
+  }
 });

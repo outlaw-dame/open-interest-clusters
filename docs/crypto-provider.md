@@ -10,7 +10,7 @@ This page covers the injectable `CryptoProvider`, what moved off `node:crypto` b
 | Node provider (`createNodeCryptoProvider`) | Built, tested |
 | Web Crypto provider (`createWebCryptoProvider`) | Built, tested on Node 22 only |
 | Default provider selection (`resolveDefaultCryptoProvider`) | Built, tested |
-| HTTP message signatures on a provider (`policy.cryptoProvider`) | Built, tested with the RFC 9421 and draft-cavage vectors on all three providers |
+| HTTP message signatures on a provider (`policy.cryptoProvider`, `policy.cryptoTimeoutMs`) | Built, tested with the RFC 9421 and draft-cavage vectors on all three providers. A provider that hangs is cut off with `provider_timeout`. |
 | Synchronous SHA-256 on bytes (`sha256Bytes`) and internal sync helpers | Built, tested |
 | Six modules with no `node:crypto` import (hashing, UUIDs, constant-time compare) | Built, tested |
 | Object integrity proof (`verifyRecommendationObjectIntegrityProof`) on a provider | Not built. The function is already async, so it fits. It needs the Ed25519 multikey import split from `atproto-multikey.ts`. See [Next steps](#next-steps). |
@@ -74,7 +74,7 @@ Every provider the package hands out, and every provider passed in `policy.crypt
 
 - captures the provider's methods and id when it is wrapped, so changing the object later changes nothing;
 - copies every input (data, signature, key bytes, JWK members, the algorithm object) before the provider sees it, and before any await, so a caller editing a buffer while a verify is pending cannot change what is checked;
-- turns a throw, a rejection, or an answer of the wrong type or length into `CryptoProviderError` (digests, imports, random bytes) or `false` (verification). Only a literal `true` counts as a valid signature;
+- turns a throw, a rejection, or an answer of the wrong type or length into `CryptoProviderError` (digests, imports, random bytes) or `false` (verification). Only a literal `true` counts as a valid signature. It does not time anything out: see [A provider that never answers](#a-provider-that-never-answers);
 - refuses to verify with a key the provider did not issue, with an algorithm that does not match the key (an Ed25519 key with an ECDSA scheme, a P-256 key with a P-384 scheme), or with an algorithm the provider does not claim;
 - refuses a JWK that has any of `d p q dp dq qi k oth`, a PEM that is not a `PUBLIC KEY` block, key input over 16 KiB, and random-byte requests outside 1 to 65,536 bytes;
 - treats a run of 16 or more zero bytes from `randomBytes` as a broken source;
@@ -97,6 +97,17 @@ const withK1: CryptoProvider = {
   verifySignature: (algorithm, key, data, signature) => /* same routing */
 };
 ```
+
+### A provider that never answers
+
+The HTTP verifier puts a time limit on every call it makes to the provider: each hash, the key import and the signature check. The limit is 10,000 ms unless `policy.cryptoTimeoutMs` says otherwise (a whole number from 1 to 60,000; anything else is refused as `invalid_input`). A call that is not done in time ends the verification with the fixed reason `provider_timeout`.
+
+- The timer is cleared as soon as a call settles, whether it succeeds or fails, so nothing is left running.
+- A late answer, or a late error, is dropped. It cannot turn a `provider_timeout` into a pass, and it cannot reach an unhandled rejection handler.
+- The limit is per call, and a verification makes a handful of calls (a body-bound signature makes about five), so the worst case is several times the limit, not one.
+- The provider's work is not cancelled. `CryptoProvider` has no way to cancel, and there is no `AbortSignal` in it. The verifier stops waiting and the provider finishes or hangs on its own. A provider that loops forever without yielding cannot be interrupted from JavaScript, and no timeout fixes that.
+- `resolveKey` and `acceptNonce` are not covered. They are the caller's code, and bounding them is up to the caller, as before.
+- `guardCryptoProvider` on its own has no timeout. The limit is applied by the verifier (through an internal helper that is not exported from the package root), so a provider you call directly is on its own clock.
 
 ### Where the Node provider finds `node:crypto`
 
@@ -179,7 +190,7 @@ The interface can already name secp256k1 (`{ name: "ecdsa", curve: "secp256k1", 
 
 ## Tests
 
-- `tests/crypto-provider.test.ts`: known-answer vectors per algorithm and provider, tampering, wrong key and algorithm, key description parity, private and malformed key refusal with no key text in errors, secp256k1 on Node and its refusal on Web Crypto, snapshots while an import or verify is pending, and the guard against throwing, rejecting and junk-returning providers.
+- `tests/crypto-provider.test.ts`: the JWK limits on both sides, PEM strictness, the timeout helper, known-answer vectors per algorithm and provider, tampering, wrong key and algorithm, key description parity, private and malformed key refusal with no key text in errors, secp256k1 on Node and its refusal on Web Crypto, snapshots while an import or verify is pending, and the guard against throwing, rejecting and junk-returning providers.
 - `tests/recommendation-http-message-signature-provider.test.ts`: the same vectors as the existing HTTP suite through the default, Node and Web Crypto providers with identical results, the same refusals on each, broken providers failing closed in both standards, and the policy and resolver object read before the first await.
 - `tests/runtime-sync-crypto.test.ts`: the sync SHA-256, its native and portable paths, UTF-8 edge cases, and the migrated digests keeping their exact values.
 - `tests/runtime-crypto-import-graph.test.ts`: the static import-graph check above.

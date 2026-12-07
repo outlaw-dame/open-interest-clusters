@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import {
   CryptoProviderError,
   guardCryptoProvider,
+  withCryptoTimeout,
   type CryptoProvider,
   type CryptoPublicKey,
   type CryptoSignatureAlgorithm
@@ -628,4 +629,43 @@ test("SHA-256 from the provider and from node:crypto agree on random inputs", as
     const expected = createHash("sha256").update(data).digest("hex");
     for (const [name, provider] of PROVIDERS) assert.equal(toHex(await provider.digest("sha-256", data)), expected, name);
   }
+});
+
+// --- withCryptoTimeout -----------------------------------------------------------------------------------
+
+test("withCryptoTimeout passes answers and errors through unchanged and keeps the other methods", async () => {
+  const vector = VECTORS[0] as Vector;
+  for (const [name, provider] of PROVIDERS) {
+    const bounded = withCryptoTimeout(provider, 5_000);
+    assert.equal(bounded.id, provider.id);
+    const key = await bounded.importPublicKey(inputFor(vector, "jwk") as never);
+    assert.equal(await bounded.verifySignature(ED25519, key, vector.data, vector.signature), true, name);
+    assert.equal(await bounded.verifySignature(ED25519, key, vector.data, flip(vector.signature)), false, name);
+    assert.equal(toHex(await bounded.digest("sha-256", enc.encode("abc"))), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", name);
+    // The provider's own refusal is not turned into a timeout.
+    await rejects(bounded.importPublicKey({ format: "jwk", jwk: { kty: "oct", k: "AAAA" } }), invalidKey, name);
+    assert.equal(bounded.supportsSignature(ED25519), true);
+    assert.equal(bounded.randomBytes(8).length, 8);
+    assert.equal(bounded.timingSafeEqual(Uint8Array.of(1, 2), Uint8Array.of(1, 2)), true);
+    assert.equal(bounded.timingSafeEqual(Uint8Array.of(1, 2), Uint8Array.of(1, 3)), false);
+    assert.equal(typeof bounded.isNativeKey, typeof provider.isNativeKey);
+  }
+});
+
+test("withCryptoTimeout turns a call that never settles, or throws at once, into a rejection, and only a timeout is a timeout", async (t) => {
+  const hangs = withCryptoTimeout({ ...nodeProvider, digest: () => new Promise<never>(() => {}) }, 25);
+  await rejects(hangs.digest("sha-256", new Uint8Array(1)), (error: unknown) => error instanceof CryptoProviderError && error.code === "timeout" && error.message === "The crypto provider did not answer in time.");
+  // An unguarded provider may throw synchronously, which must come out as a rejection of the same kind as any other failure.
+  const throws = withCryptoTimeout({ ...nodeProvider, digest: () => { throw new RangeError("sync"); } }, 5_000);
+  const cleared = t.mock.method(globalThis, "clearTimeout");
+  await rejects(throws.digest("sha-256", new Uint8Array(1)), RangeError);
+  assert.equal(cleared.mock.callCount(), 1, "the timer of a call that threw is cleared");
+});
+
+test("withCryptoTimeout refuses a limit that is not a whole number of milliseconds from 1 to 60,000", () => {
+  for (const bad of [0, -5, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 60_001, "5" as unknown as number]) {
+    assert.throws(() => withCryptoTimeout(nodeProvider, bad), (error: unknown) => error instanceof CryptoProviderError && error.code === "invalid_input", String(bad));
+  }
+  assert.doesNotThrow(() => withCryptoTimeout(nodeProvider, 1));
+  assert.doesNotThrow(() => withCryptoTimeout(nodeProvider, 60_000));
 });
