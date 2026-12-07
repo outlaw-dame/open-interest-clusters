@@ -393,3 +393,47 @@ test("category ids are length-checked before parsing: one character over the lim
   const related = normalizeActivityPubCategoryTag(category({ exactMatch: [`${atLimit}a`] }), opts);
   assert.ok(related.ok && related.claim.exactMatch.length === 0);
 });
+
+test("a relation array that grows while it is read is cut at its starting length and refused above the cap", () => {
+  for (const relation of ["exactMatch", "closeMatch", "broader"] as const) {
+    let reads = 0;
+    const growing = new Proxy(["https://a.example/1"], {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/u.test(key)) {
+          reads += 1;
+          target.push(`https://a.example/${target.length + 1}`);
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const claim = normalizeActivityPubCategoryTag(category({ [relation]: growing }), opts);
+    assert.ok(claim.ok, relation);
+    assert.deepEqual(claim.claim[relation], ["https://a.example/1"]);
+    assert.equal(reads, 1);
+    // Unbounded: every read of `length` says one more. It must be read once and refused, not looped on.
+    let lengthReads = 0;
+    const unbounded = new Proxy([] as string[], {
+      get(target, key, receiver) {
+        if (key === "length") { lengthReads += 1; return 1_000_000_000; }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    assert.deepEqual(normalizeActivityPubCategoryTag(category({ [relation]: unbounded }), opts), { ok: false, reason: "relation_too_large" });
+    assert.equal(lengthReads, 1);
+  }
+});
+
+test("a huge type list is refused by its length, without reading its elements", () => {
+  let elementReads = 0;
+  const type = new Proxy([] as string[], {
+    get(target, key, receiver) {
+      if (key === "length") return 1_000_000_000;
+      if (typeof key === "string" && /^\d+$/u.test(key)) { elementReads += 1; if (elementReads > 100) throw new Error("read too far"); }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const result = normalizeActivityPubCategoryTags([category({ type })], opts);
+  assert.deepEqual(result.claims, []);
+  assert.deepEqual(result.refused, []);
+  assert.equal(elementReads, 0);
+});

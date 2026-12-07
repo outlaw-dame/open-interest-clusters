@@ -93,6 +93,7 @@ const LIMITS = RECOMMENDATION_FEDERATED_CATEGORY_LIMITS;
 const WIKIDATA_ENTITY_PATH_PREFIX = "/entity/";
 const WIKIDATA_HOST = "www.wikidata.org";
 const FORBIDDEN_IRI_CHARACTERS = /[\s\\<>"{}|^`]/u;
+const MAX_TYPE_ENTRIES = 8;
 const claimBrand = new WeakSet<object>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -119,7 +120,7 @@ function parseIri(value: unknown, allowFragment: boolean, allowWikidataHttp: boo
   } catch {
     return null;
   }
-  
+
   if (url.username !== "" || url.password !== "" || url.port !== "") return null;
   if (url.hash !== "" && !allowFragment) return null;
   if ((value.endsWith("#") && !allowFragment) || value.endsWith("?")) return null;
@@ -211,8 +212,10 @@ type RelationRead = { values: string[] } | { refused: "relation_too_large" };
 
 function readRelation(value: unknown, ownIri: string): RelationRead {
   if (value === undefined || value === null) return { values: [] };
-  const entries: unknown[] = Array.isArray(value) ? value : [value];
-  if (entries.length > LIMITS.maxRelationValues) return { refused: "relation_too_large" };
+  // The caller's array is read once (length, then each index), so a Proxy that grows while it is
+  // read cannot get past the limit or keep the loop going.
+  const entries = snapshotArray(Array.isArray(value) ? value : [value], LIMITS.maxRelationValues);
+  if (entries === null) return { refused: "relation_too_large" };
   const values = new Set<string>();
   for (const entry of entries) {
     // Only plain IRI strings count. Embedded objects are not followed, and a bad value is skipped.
@@ -225,8 +228,11 @@ function readRelation(value: unknown, ownIri: string): RelationRead {
 function hasCategoryType(type: unknown): boolean | null {
   if (type === "Category") return true;
   if (Array.isArray(type)) {
+    // Read once. A type list this long is not a Category object in any form this reader knows.
+    const types = snapshotArray(type, MAX_TYPE_ENTRIES);
+    if (types === null) return false;
     // `["Category", "Collection"]` is Appendix D of the FEP, which this reader does not support.
-    return type.length === 1 && type[0] === "Category" ? true : type.includes("Category") ? null : false;
+    return types.length === 1 && types[0] === "Category" ? true : types.includes("Category") ? null : false;
   }
   return false;
 }
