@@ -5,6 +5,7 @@ import { getFederatedCategoryWikidataId, type RecommendationFederatedCategoryCla
 import { FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS, compareText, snapshotArray } from "./federated-category-internal.js";
 import {
   getFederatedCategoryRelations,
+  getTrustedFederatedCategoryExactMatches,
   type RecommendationFederatedCategoryTrustStore
 } from "./federated-category-trust.js";
 
@@ -86,6 +87,10 @@ export function resolveFederatedCategoryClaimsToCatalog(
   const ordered = snapshotArray(claims, FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS);
   if (ordered === null) throw new TypeError("Too many federated category claims.");
 
+  let truncated = false;
+  // One resolution per distinct (category IRI, trusted targets): claims that repeat a category give
+  // the store the same question, so it is asked once.
+  const resolved = new Map<string, ReturnType<typeof getFederatedCategoryRelations>>();
   const candidates: Array<{
     categoryIri: string;
     id: string;
@@ -94,7 +99,13 @@ export function resolveFederatedCategoryClaimsToCatalog(
   }> = [];
   for (const claim of ordered) {
     // Throws on anything that is not a claim made by the normalizer.
-    const relations = getFederatedCategoryRelations(claim, store, relationOptions);
+    const key = JSON.stringify([claim.categoryIri, getTrustedFederatedCategoryExactMatches(claim, store)]);
+    let relations = resolved.get(key);
+    if (relations === undefined) {
+      relations = getFederatedCategoryRelations(claim, store, relationOptions);
+      resolved.set(key, relations);
+    }
+    if (relations.truncated) truncated = true;
     for (const identity of relations.same) {
       const id = getFederatedCategoryWikidataId(identity.iri);
       if (id !== null) candidates.push({ categoryIri: claim.categoryIri, id, relation: "same", via: identity.via });
@@ -105,7 +116,6 @@ export function resolveFederatedCategoryClaimsToCatalog(
     }
   }
 
-  let truncated = false;
   const lookups = new Map<string, ReturnType<typeof resolveRecommendationCatalogEntityFromIndex>>();
   const matches: RecommendationFederatedCategoryCatalogMatch[] = [];
   const seen = new Set<string>();

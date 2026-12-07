@@ -17,7 +17,10 @@ export const RECOMMENDATION_FEDERATED_CATEGORY_TRUST_LIMITS = Object.freeze({
   maxMappings: 10_000,
   /** Hard cap on `maxBroaderDepth`. The default is 0, meaning `broader` is not followed. */
   maxBroaderDepth: 3,
-  /** Hard cap on close and broader results returned for one claim. */
+  /**
+   * Hard cap on each of `same`, `close` and `broader` for one claim, and on the table rows read
+   * from any one IRI. It is what keeps the work for one claim independent of the table size.
+   */
   maxRelationResults: 64
 });
 
@@ -74,12 +77,14 @@ export interface RecommendationFederatedCategoryBroaderMatch {
 }
 
 export interface RecommendationFederatedCategoryRelations {
-  /** Same category: the claim's own IRI, trusted `exactMatch` targets, and one mapping-table hop. Sorted by IRI. */
+  /** Same category: the claim's own IRI, trusted `exactMatch` targets, and one mapping-table hop. Sorted by IRI. The table adds at most `maxRelationResults` of them. */
   same: readonly RecommendationFederatedCategoryIdentity[];
   /** `closeMatch` rows of the local table, one hop from `same`. A suggestion, never applied for you. */
   close: readonly string[];
   /** `broader` rows of the local table, up to `maxBroaderDepth`. Empty at the default depth of 0. */
   broader: readonly RecommendationFederatedCategoryBroaderMatch[];
+  /** True when a limit cut `same`, `close` or `broader`, or when a table entry had more rows than were read. */
+  truncated: boolean;
 }
 
 interface StoreInternals {
@@ -91,6 +96,7 @@ interface StoreInternals {
 }
 
 const LIMITS = RECOMMENDATION_FEDERATED_CATEGORY_TRUST_LIMITS;
+const CAP = LIMITS.maxRelationResults;
 const PREDICATES = new Set<string>(RECOMMENDATION_FEDERATED_CATEGORY_MAPPING_PREDICATES);
 const internals = new WeakMap<object, StoreInternals>();
 const VIA_ORDER: Record<RecommendationFederatedCategoryIdentityVia, number> = {
@@ -217,17 +223,31 @@ export function getTrustedFederatedCategoryExactMatches(
   return Object.freeze(checked.exactMatch.filter((target) => targetAllowed(target, state)));
 }
 
+/**
+ * Rows of the local table that start at any of `from`, deduplicated and sorted. A hub with ten
+ * thousand rows contributes at most `maxRelationResults` of them per IRI, so the work for one
+ * claim is bounded by the limit and not by the size of the table.
+ */
 function mappingHop(
   from: Iterable<string>,
   map: ReadonlyMap<string, readonly string[]>
-): string[] {
-  const result: string[] = [];
-  for (const iri of from) result.push(...(map.get(iri) ?? []));
-  return result;
+): { values: string[]; truncated: boolean } {
+  const values = new Set<string>();
+  let truncated = false;
+  for (const iri of from) {
+    const row = map.get(iri);
+    if (row === undefined) continue;
+    if (row.length > CAP) truncated = true;
+    for (let index = 0; index < row.length && index < CAP; index += 1) values.add(row[index] as string);
+  }
+  return { values: [...values].sort(compareText), truncated };
 }
 
-function sameIdentities(claim: RecommendationFederatedCategoryClaim, store: RecommendationFederatedCategoryTrustStore | undefined): RecommendationFederatedCategoryIdentity[] {
-  const state = storeInternals(store);
+function sameIdentities(
+  claim: RecommendationFederatedCategoryClaim,
+  state: StoreInternals,
+  store: RecommendationFederatedCategoryTrustStore | undefined
+): { identities: RecommendationFederatedCategoryIdentity[]; truncated: boolean } {
   const found = new Map<string, RecommendationFederatedCategoryIdentity["via"]>();
   const add = (iri: string, via: RecommendationFederatedCategoryIdentity["via"]): void => {
     const current = found.get(iri);
@@ -235,11 +255,26 @@ function sameIdentities(claim: RecommendationFederatedCategoryClaim, store: Reco
   };
   add(claim.categoryIri, "own_iri");
   for (const target of getTrustedFederatedCategoryExactMatches(claim, store)) add(target, "trusted_exact_match");
-  // One table hop from what is known so far, and no more.
-  for (const iri of mappingHop([...found.keys()], state.exact)) add(iri, "mapping_exact_match");
-  return [...found.entries()]
-    .map(([iri, via]) => Object.freeze({ iri, via }))
-    .sort((left, right) => compareText(left.iri, right.iri));
+  // One table hop from what is known so far, and no more. The claim's own IRI and its trusted
+  // targets always stay (at most nine), and the table adds up to the limit in sorted order.
+  const hop = mappingHop([...found.keys()], state.exact);
+  let truncated = hop.truncated;
+  let fromTable = 0;
+  for (const iri of hop.values) {
+    if (found.has(iri)) continue;
+    if (fromTable >= CAP) {
+      truncated = true;
+      break;
+    }
+    add(iri, "mapping_exact_match");
+    fromTable += 1;
+  }
+  return {
+    identities: [...found.entries()]
+      .map(([iri, via]) => Object.freeze({ iri, via }))
+      .sort((left, right) => compareText(left.iri, right.iri)),
+    truncated
+  };
 }
 
 function boundedDepth(value: unknown): number {
@@ -253,7 +288,9 @@ function boundedDepth(value: unknown): number {
 /**
  * Resolves a claim against the local store. Only the store can add anything beyond the claim's own
  * IRI. The claim's `closeMatch` and `broader` are never read here, because the FEP calls them
- * suggestions. Cycles in the table are cut by a visited set, and the result is capped.
+ * suggestions. Cycles in the table are cut by a visited set. Every list is capped at
+ * `maxRelationResults`, and `truncated` says when a cap cut something, so a large mapping hub
+ * cannot make one claim expensive.
  */
 export function getFederatedCategoryRelations(
   claim: RecommendationFederatedCategoryClaim,
@@ -261,33 +298,41 @@ export function getFederatedCategoryRelations(
   options: { maxBroaderDepth?: number } = {}
 ): RecommendationFederatedCategoryRelations {
   const checked = requireClaim(claim);
+  if (options === null || typeof options !== "object") throw new TypeError("Invalid federated category relation options.");
   const depthLimit = boundedDepth(options.maxBroaderDepth);
   const state = storeInternals(store);
-  const same = sameIdentities(checked, store);
+  const { identities: same, truncated: sameTruncated } = sameIdentities(checked, state, store);
   const sameIris = same.map((entry) => entry.iri);
-  const closeResults = [...new Set(mappingHop(sameIris, state.close))]
-    .filter((iri) => !sameIris.includes(iri))
-    .sort(compareText)
-    .slice(0, LIMITS.maxRelationResults);
+  const sameSet = new Set(sameIris);
+  const closeHop = mappingHop(sameIris, state.close);
+  const closeAll = closeHop.values.filter((iri) => !sameSet.has(iri));
+  let truncated = sameTruncated || closeHop.truncated || closeAll.length > CAP;
 
   const visited = new Set<string>(sameIris);
   const broaderResults: RecommendationFederatedCategoryBroaderMatch[] = [];
   let frontier = sameIris;
   for (let depth = 1; depth <= depthLimit && frontier.length > 0; depth += 1) {
+    const hop = mappingHop(frontier, state.broader);
+    if (hop.truncated) truncated = true;
     const next: string[] = [];
-    for (const iri of [...new Set(mappingHop(frontier, state.broader))].sort(compareText)) {
+    for (const iri of hop.values) {
       if (visited.has(iri)) continue;
+      if (broaderResults.length >= CAP) {
+        truncated = true;
+        break;
+      }
       visited.add(iri);
       next.push(iri);
-      if (broaderResults.length < LIMITS.maxRelationResults) broaderResults.push(Object.freeze({ iri, depth }));
+      broaderResults.push(Object.freeze({ iri, depth }));
     }
     frontier = next;
   }
 
   return Object.freeze({
     same: Object.freeze(same),
-    close: Object.freeze(closeResults),
-    broader: Object.freeze(broaderResults)
+    close: Object.freeze(closeAll.slice(0, CAP)),
+    broader: Object.freeze(broaderResults),
+    truncated
   });
 }
 
@@ -301,6 +346,7 @@ export function areFederatedCategoryClaimsSame(
   right: RecommendationFederatedCategoryClaim,
   store?: RecommendationFederatedCategoryTrustStore
 ): boolean {
-  const leftIris = new Set(sameIdentities(requireClaim(left), store).map((entry) => entry.iri));
-  return sameIdentities(requireClaim(right), store).some((entry) => leftIris.has(entry.iri));
+  const state = storeInternals(store);
+  const leftIris = new Set(sameIdentities(requireClaim(left), state, store).identities.map((entry) => entry.iri));
+  return sameIdentities(requireClaim(right), state, store).identities.some((entry) => leftIris.has(entry.iri));
 }

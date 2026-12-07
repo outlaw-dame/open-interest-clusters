@@ -153,11 +153,16 @@ test("the same claim twice, or two objects tagged with one category IRI, give on
 });
 
 test("lookups are capped at 128 distinct Wikidata ids per call, and the result says so", () => {
+  // One category can reach at most maxRelationResults ids through the table, so the rows are spread
+  // over several categories of 50 rows each.
   const rowsFor = (count: number) => Array.from({ length: count }, (_, i) => ({
-    subject: "https://many.example/c/root", predicate: "exactMatch" as const, object: `https://www.wikidata.org/entity/Q${900000000 + i}`
+    subject: `https://many.example/c/root${Math.floor(i / 50)}`, predicate: "exactMatch" as const, object: `https://www.wikidata.org/entity/Q${900000000 + i}`
   }));
-  const root = claims([{ type: "Category", id: "https://many.example/c/root", name: "root" }], "https://many.example");
-  const run = (count: number) => resolveFederatedCategoryClaimsToCatalog(root, index, { store: createFederatedCategoryTrustStore({ mappings: rowsFor(count) }) });
+  const roots = (count: number) => claims(
+    Array.from({ length: Math.ceil(count / 50) }, (_, r) => ({ type: "Category", id: `https://many.example/c/root${r}`, name: `root${r}` })),
+    "https://many.example"
+  );
+  const run = (count: number) => resolveFederatedCategoryClaimsToCatalog(roots(count), index, { store: createFederatedCategoryTrustStore({ mappings: rowsFor(count) }) });
   assert.equal(run(LIMITS.maxLookups - 1).truncated, false);
   assert.equal(run(LIMITS.maxLookups).truncated, false);
   assert.equal(run(LIMITS.maxLookups + 1).truncated, true);
@@ -265,4 +270,24 @@ test("a claims array that grows while it is read is cut at the length it had at 
 
 test("an array of claims with an absurd length is refused before anything is read", () => {
   assert.throws(() => resolveFederatedCategoryClaimsToCatalog(new Array(2 ** 31) as never, index), /Too many/u);
+});
+
+test("a hub with 10,000 rows and 1,024 claims naming it resolves quickly, in bounded memory, and says it was cut", () => {
+  const hub = "https://www.wikidata.org/entity/Q638";
+  const rows = Array.from({ length: 10_000 }, (_, n) => ({ subject: `https://hub.example/c/spoke${String(n).padStart(5, "0")}`, predicate: "exactMatch" as const, object: hub }));
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://trusted.example"], mappings: rows });
+  const many = Array.from({ length: 1_024 }, (_, n) =>
+    claims([{ type: "Category", id: `https://trusted.example/c/${n}`, name: "x", exactMatch: [hub] }], "https://trusted.example", true)[0]!);
+  const memoryBefore = process.memoryUsage().heapUsed;
+  const started = process.hrtime.bigint();
+  const result = resolveFederatedCategoryClaimsToCatalog(many, index, { store, maxMatches: 64 });
+  const milliseconds = Number(process.hrtime.bigint() - started) / 1e6;
+  const memoryGrowth = process.memoryUsage().heapUsed - memoryBefore;
+  assert.equal(result.truncated, true);
+  assert.ok(result.matches.length > 0 && result.matches.length <= 64);
+  // Before the cap, this took about 9 s and 1.5 GB. The bounds are loose so a slow runner passes.
+  assert.ok(milliseconds < 3_000, `took ${milliseconds} ms`);
+  assert.ok(memoryGrowth < 400 * 1024 * 1024, `grew ${memoryGrowth} bytes`);
+  const reversed = resolveFederatedCategoryClaimsToCatalog([...many].reverse(), index, { store, maxMatches: 64 });
+  assert.deepEqual(reversed, result);
 });

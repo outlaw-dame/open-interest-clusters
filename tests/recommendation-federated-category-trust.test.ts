@@ -345,3 +345,74 @@ test("configuration fields are read once, so a getter cannot pass the type check
   assert.equal(createFederatedCategoryTrustStore(config as never).mappingCount, 0);
   assert.equal(reads, 1);
 });
+
+const HUB = "https://hub.example/c/hub";
+function hubRows(count: number): Array<{ subject: string; predicate: "exactMatch"; object: string }> {
+  return Array.from({ length: count }, (_, n) => ({ subject: `https://hub.example/c/spoke${String(n).padStart(5, "0")}`, predicate: "exactMatch" as const, object: HUB }));
+}
+
+test("a mapping hub with thousands of rows adds at most maxRelationResults identities from the table, and says it was cut", () => {
+  const rows = hubRows(LIMITS.maxMappings);
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://trusted.example"], mappings: rows });
+  const claim = claimFor({ type: "Category", id: "https://trusted.example/c/x", name: "x", exactMatch: [HUB] }, "https://trusted.example", true);
+  const relations = getFederatedCategoryRelations(claim, store);
+  assert.equal(relations.same.length, LIMITS.maxRelationResults + 2);
+  assert.equal(relations.same.filter((entry) => entry.via === "mapping_exact_match").length, LIMITS.maxRelationResults);
+  assert.equal(relations.truncated, true);
+  // The claim's own IRI and its trusted target are never the ones that get cut.
+  assert.deepEqual(relations.same.filter((entry) => entry.via !== "mapping_exact_match").map((entry) => entry.iri).sort(), [HUB, "https://trusted.example/c/x"]);
+  // The cut is the same whatever order the rows arrived in.
+  const shuffled = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://trusted.example"], mappings: [...rows].reverse() });
+  assert.deepEqual(getFederatedCategoryRelations(claim, shuffled), relations);
+  // Spokes beyond the cap still reach the hub from their own side, so identity is not lost by the cut.
+  const lateSpoke = claimFor({ type: "Category", id: `https://hub.example/c/spoke${String(LIMITS.maxMappings - 1).padStart(5, "0")}`, name: "x" }, "https://hub.example");
+  assert.equal(areFederatedCategoryClaimsSame(claim, lateSpoke, store), true);
+});
+
+test("close, broader and table identities are capped when several hubs feed one claim", () => {
+  const hubs = ["a", "b", "c"].map((letter) => `https://hub.example/c/hub-${letter}`);
+  const rows = hubs.flatMap((hub) => [
+    ...Array.from({ length: 100 }, (_, n) => ({ subject: hub, predicate: "exactMatch" as const, object: `${hub}/same${String(n).padStart(3, "0")}` })),
+    ...Array.from({ length: 100 }, (_, n) => ({ subject: hub, predicate: "closeMatch" as const, object: `${hub}/close${String(n).padStart(3, "0")}` })),
+    ...Array.from({ length: 100 }, (_, n) => ({ subject: hub, predicate: "broader" as const, object: `${hub}/up${String(n).padStart(3, "0")}` }))
+  ]);
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://trusted.example"], mappings: rows });
+  const claim = claimFor({ type: "Category", id: "https://trusted.example/c/x", name: "x", exactMatch: hubs }, "https://trusted.example", true);
+  const relations = getFederatedCategoryRelations(claim, store, { maxBroaderDepth: 1 });
+  assert.equal(relations.same.filter((entry) => entry.via === "mapping_exact_match").length, LIMITS.maxRelationResults);
+  assert.equal(relations.close.length, LIMITS.maxRelationResults);
+  assert.equal(relations.broader.length, LIMITS.maxRelationResults);
+  assert.equal(relations.truncated, true);
+  const small = getFederatedCategoryRelations(claim, createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://trusted.example"], mappings: rows.slice(0, 3) }));
+  assert.equal(small.truncated, false);
+});
+
+test("operation budget: resolving a claim against a 10,000-row hub touches a bounded number of set entries", () => {
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://trusted.example"], mappings: hubRows(LIMITS.maxMappings) });
+  const claim = claimFor({ type: "Category", id: "https://trusted.example/c/x", name: "x", exactMatch: [HUB] }, "https://trusted.example", true);
+  const originalAdd = Set.prototype.add;
+  let adds = 0;
+  Set.prototype.add = function patched(this: Set<unknown>, value: unknown): Set<unknown> {
+    adds += 1;
+    return originalAdd.call(this, value);
+  };
+  try {
+    getFederatedCategoryRelations(claim, store, { maxBroaderDepth: 3 });
+  } finally {
+    Set.prototype.add = originalAdd;
+  }
+  // Without the per-IRI cap this is above 10,000.
+  assert.ok(adds > 0 && adds < 1_000, `${adds} set additions`);
+});
+
+test("a hub does not make a claim expensive: 1,024 claims against a 10,000-row hub finish quickly", () => {
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://trusted.example"], mappings: hubRows(LIMITS.maxMappings) });
+  const claims = Array.from({ length: 1_024 }, (_, n) =>
+    claimFor({ type: "Category", id: `https://trusted.example/c/${n}`, name: "x", exactMatch: [HUB] }, "https://trusted.example", true));
+  const started = process.hrtime.bigint();
+  const results = claims.map((claim) => getFederatedCategoryRelations(claim, store, { maxBroaderDepth: 3 }));
+  const milliseconds = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.ok(results.every((entry) => entry.same.length <= LIMITS.maxRelationResults + 2 && entry.truncated));
+  // Before the cap one call like this took about nine seconds. The bound is loose on purpose.
+  assert.ok(milliseconds < 3_000, `took ${milliseconds} ms`);
+});
