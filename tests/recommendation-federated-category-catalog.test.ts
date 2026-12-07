@@ -253,3 +253,16 @@ test("two publishers sharing an IRI: an entity one reaches as same and the other
     assert.deepEqual(resolveFederatedCategoryClaimsToCatalog(input, index, options).matches.map((match) => match.relation), ["same"]);
   }
 });
+
+test("a claims array that grows while it is read is cut at the length it had at entry", () => {
+  const first = claims([{ type: "Category", id: "https://w.example/c/first", name: "First" }], "https://w.example");
+  const extra = claims([{ type: "Category", id: "https://www.wikidata.org/entity/Q638", name: "Music" }], "https://w.example");
+  const live: RecommendationFederatedCategoryClaim[] = [];
+  Object.defineProperty(live, "0", { enumerable: true, configurable: true, get(): RecommendationFederatedCategoryClaim { live.push(extra[0]!); return first[0]!; } });
+  live.length = 1;
+  assert.deepEqual(resolveFederatedCategoryClaimsToCatalog(live, index), { matches: [], truncated: false });
+});
+
+test("an array of claims with an absurd length is refused before anything is read", () => {
+  assert.throws(() => resolveFederatedCategoryClaimsToCatalog(new Array(2 ** 31) as never, index), /Too many/u);
+});

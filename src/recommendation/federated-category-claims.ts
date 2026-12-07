@@ -1,5 +1,6 @@
 import { normalizePublicHttpsOrigin } from "../fetch/public-json-fetcher.js";
 import { isRecommendationCatalogWikidataId } from "./catalog-entity-resolution.js";
+import { compareText, snapshotArray } from "./federated-category-internal.js";
 import { hasInvisibleFormatCharacter, hasUnsafeControlCharacter, stripControlAndInvisibleCharacters } from "./control-characters.js";
 
 // Reads `Category` objects from the `tag` of a public ActivityPub object (FEP-2fa1, a DRAFT) and
@@ -215,10 +216,6 @@ function readLabels(nameMap: unknown, name: unknown): LabelRead {
   };
 }
 
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 type RelationRead = { values: string[] } | { refused: "relation_too_large" };
 
 function readRelation(value: unknown, ownIri: string): RelationRead {
@@ -294,7 +291,7 @@ function normalizeEntry(value: unknown, publisher: { origin: string; authenticat
     publisherOrigin: publisher.origin,
     publisherOriginAuthenticated: publisher.authenticated,
     idOnPublisherOrigin: new URL(categoryIri).origin === publisher.origin,
-    labels: Object.freeze(labelRead.labels.map((label) => Object.freeze({ ...label }))),
+    labels: Object.freeze(labelRead.labels.map((label) => Object.freeze(label))),
     ...(scheme === null ? {} : { scheme }),
     exactMatch: Object.freeze(exact.values),
     closeMatch: Object.freeze(close.values),
@@ -370,15 +367,15 @@ function readCategoryTags(
     });
 
   if (tag === undefined || tag === null) return result([], 0);
-  const entries: unknown[] = Array.isArray(tag) ? tag : [tag];
-  if (entries.length > LIMITS.maxTagEntriesScanned) {
+  // Length once, then each entry once, so nothing below can be fed by a live array that grows.
+  const entries = snapshotArray(Array.isArray(tag) ? tag : [tag], LIMITS.maxTagEntriesScanned);
+  if (entries === null) {
     refuse("too_many_tags");
     return result([], 0);
   }
 
   const byIri = new Map<string, RecommendationFederatedCategoryClaim>();
-  // Copy first: `entries` may be a live caller array, and nothing below may read it again.
-  for (const entry of [...entries]) {
+  for (const entry of entries) {
     const normalized = normalizeEntry(entry, publisher);
     if (!normalized.ok) {
       // Hashtags, mentions and emoji are not ours to report. Non-objects are skipped the same way.

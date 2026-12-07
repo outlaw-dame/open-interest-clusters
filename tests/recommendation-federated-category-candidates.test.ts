@@ -296,3 +296,52 @@ test("candidates do not depend on the order of the affinities, and a repeated af
   assert.deepEqual(buildFederatedCategoryTopicCandidates([...affinities].reverse(), CANDIDATE_OPTIONS), forward);
   assert.throws(() => buildFederatedCategoryTopicCandidates([affinities[0]!, affinities[0]!], CANDIDATE_OPTIONS), /Duplicate/u);
 });
+
+test("claims and affinities that grow while they are read are cut at the length they had at entry", () => {
+  const first = claims([tag("https://a.example/c/first", { name: "First" })], "https://a.example");
+  const extra = claims([tag("https://a.example/c/extra", { name: "Extra" })], "https://a.example");
+  const live: RecommendationFederatedCategoryClaim[] = [];
+  Object.defineProperty(live, "0", { enumerable: true, configurable: true, get(): RecommendationFederatedCategoryClaim { live.push(extra[0]!); return first[0]!; } });
+  live.length = 1;
+  const result = resolveFederatedCategoryAffinity(live, { index });
+  assert.deepEqual(result.affinities.map((entry) => entry.categoryIri), ["https://a.example/c/first"]);
+
+  const both = resolveFederatedCategoryAffinity([...first, ...extra], { index }).affinities;
+  const grow: typeof both[number][] = [];
+  Object.defineProperty(grow, "0", { enumerable: true, configurable: true, get() { grow.push(both[1]!); return both[0]!; } });
+  grow.length = 1;
+  assert.deepEqual(buildFederatedCategoryTopicCandidates(grow, CANDIDATE_OPTIONS).map((entry) => entry.nativeId), [both[0]!.categoryIri]);
+  assert.throws(() => resolveFederatedCategoryAffinity(new Array(2 ** 31) as never, { index }), /Too many/u);
+  assert.throws(() => buildFederatedCategoryTopicCandidates(new Array(2 ** 31) as never, CANDIDATE_OPTIONS), /Too many/u);
+});
+
+test("a forged claim is refused wherever it sits, including past the claim limit", () => {
+  const real = claims([tag("https://a.example/c/ok", { name: "Ok" })], "https://a.example")[0]!;
+  const many = Array.from({ length: LIMITS.maxClaims }, () => real);
+  assert.throws(() => resolveFederatedCategoryAffinity([...many, { ...real }], { index }), /Invalid federated category claim\./u);
+  assert.throws(() => resolveFederatedCategoryAffinity([...many, null as never], { index }), /Invalid federated category claim\./u);
+});
+
+test("options are read once: a getter cannot turn the label fallback on after the type check", () => {
+  let reads = 0;
+  const options = {
+    index,
+    get labelFallback(): boolean { reads += 1; return reads === 1 ? false : (("x" as unknown) as boolean); }
+  };
+  const result = resolveFederatedCategoryAffinity(claims([tag("https://a.example/c/jazz", { name: "Jazz" })], "https://a.example"), options);
+  assert.deepEqual(result.affinities, []);
+  assert.equal(reads, 1);
+});
+
+test("candidate options are read once each, so a getter cannot pass validation and then change the trust boundary", () => {
+  const { affinities } = resolveFederatedCategoryAffinity(claims([tag("https://a.example/c/jazz", { name: "Jazz" })], "https://a.example"), { index });
+  let reads = 0;
+  const options = {
+    sourceId: "activitypub-public-objects",
+    observedAt: NOW,
+    get trustBoundary(): "remote_provider" { reads += 1; return (reads === 1 ? "remote_provider" : "user_owned") as "remote_provider"; }
+  };
+  const [candidate] = buildFederatedCategoryTopicCandidates(affinities, options);
+  assert.equal(reads, 1);
+  assert.equal(candidate?.provenance[0]?.trustBoundary, "remote_provider");
+});

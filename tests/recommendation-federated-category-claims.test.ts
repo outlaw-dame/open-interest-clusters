@@ -328,3 +328,68 @@ test("options are read once: a getter that says undefined and then true does not
   assert.equal(batch.claims[0]?.publisherOriginAuthenticated, false);
   assert.equal(reads, 1);
 });
+
+test("only https IRIs pass: blob, ws, wss, ftp, file, data, javascript and plain http are refused everywhere an IRI is read", () => {
+  // `blob:https://a.example/x` has the origin `https://a.example`, so an origin check alone lets it through.
+  const hostile = [
+    "blob:https://instance.example/x", "blob:https://www.wikidata.org/entity/Q638",
+    "ws://instance.example/x", "wss://instance.example/x", "ftp://instance.example/x",
+    "file://instance.example/x", "data:text/plain,x", "javascript:alert(1)", "http://instance.example/x"
+  ];
+  for (const iri of hostile) {
+    assert.equal(normalizeFederatedCategoryIri(iri), null, iri);
+    assert.deepEqual(normalizeActivityPubCategoryTag(category({ id: iri }), opts), { ok: false, reason: "invalid_id" }, iri);
+    const related = normalizeActivityPubCategoryTag(category({ exactMatch: [iri], closeMatch: iri, broader: [iri] }), opts);
+    assert.ok(related.ok, iri);
+    assert.deepEqual([related.claim.exactMatch, related.claim.closeMatch, related.claim.broader], [[], [], []], iri);
+    assert.throws(() => normalizeActivityPubCategoryTag(category(), { publisherOrigin: iri }), /publisher origin/u, iri);
+    const scheme = normalizeActivityPubCategoryTag(category({ inScheme: iri }), opts);
+    assert.ok(scheme.ok && scheme.claim.scheme === undefined, iri);
+  }
+});
+
+test("a tag array that grows while it is read is cut at the length it had when the call started", () => {
+  const late = (n: number): Record<string, unknown> => category({ id: `${ORIGIN}/late/${n}` });
+  const tags: unknown[] = [];
+  tags.push({
+    type: "Category",
+    name: "First",
+    get id(): string {
+      for (let n = 0; n < 20; n += 1) tags.push(late(n));
+      return `${ORIGIN}/first`;
+    }
+  });
+  const result = normalizeActivityPubCategoryTags(tags, opts);
+  assert.deepEqual(result.claims.map((claim) => claim.categoryIri), [`${ORIGIN}/first`]);
+  assert.equal(result.ignoredCount, 0);
+  assert.deepEqual(result.refused, []);
+
+  // The scan limit is checked against the length at entry, and growth cannot sneak past it.
+  const full: unknown[] = Array.from({ length: LIMITS.maxTagEntriesScanned }, (_, n) => late(n));
+  full[0] = { type: "Category", name: "x", get id(): string { full.push(late(9_999)); return `${ORIGIN}/first`; } };
+  const capped = normalizeActivityPubCategoryTags(full, opts);
+  assert.equal(capped.claims.length + capped.ignoredCount, LIMITS.maxTagEntriesScanned);
+});
+
+test("labels: the length pre-check refuses an oversized label before cleaning, and a long label that cleans short is kept", () => {
+  const limit = LIMITS.maxLabelLength * 8;
+  const padded = "\u200b".repeat(limit - 5) + "Music";
+  assert.equal(padded.length, limit);
+  const kept = normalizeActivityPubCategoryTag(category({ name: padded }), opts);
+  assert.ok(kept.ok);
+  assert.deepEqual(kept.claim.labels, [{ language: "und", text: "Music" }]);
+  const over = normalizeActivityPubCategoryTag(category({ name: "\u200b".repeat(limit - 4) + "Music" }), opts);
+  assert.deepEqual(over, { ok: false, reason: "missing_label" });
+  // After cleaning, the final length limit still applies.
+  assert.deepEqual(normalizeActivityPubCategoryTag(category({ name: "a".repeat(LIMITS.maxLabelLength + 1) }), opts), { ok: false, reason: "missing_label" });
+});
+
+test("category ids are length-checked before parsing: one character over the limit is refused, even with a valid origin", () => {
+  const prefix = `${ORIGIN}/`;
+  const atLimit = prefix + "a".repeat(LIMITS.maxIriLength - prefix.length);
+  assert.ok(normalizeActivityPubCategoryTag(category({ id: atLimit }), opts).ok);
+  assert.deepEqual(normalizeActivityPubCategoryTag(category({ id: `${atLimit}a` }), opts), { ok: false, reason: "invalid_id" });
+  // A relation value past the limit is skipped, not truncated.
+  const related = normalizeActivityPubCategoryTag(category({ exactMatch: [`${atLimit}a`] }), opts);
+  assert.ok(related.ok && related.claim.exactMatch.length === 0);
+});

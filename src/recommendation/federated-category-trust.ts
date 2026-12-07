@@ -1,4 +1,5 @@
 import { normalizePublicHttpsOrigin } from "../fetch/public-json-fetcher.js";
+import { compareText, snapshotArray } from "./federated-category-internal.js";
 import {
   isRecommendationFederatedCategoryClaim,
   normalizeFederatedCategoryIri,
@@ -98,19 +99,16 @@ const VIA_ORDER: Record<RecommendationFederatedCategoryIdentityVia, number> = {
   mapping_exact_match: 2
 };
 
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 function invalidConfig(): never {
   throw new TypeError("Invalid federated category trust configuration.");
 }
 
 function originList(value: unknown, max: number): string[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > max) invalidConfig();
+  const entries = Array.isArray(value) ? snapshotArray(value, max) : null;
+  if (entries === null) invalidConfig();
   const origins = new Set<string>();
-  for (const entry of [...value]) {
+  for (const entry of entries) {
     try {
       origins.add(normalizePublicHttpsOrigin(entry));
     } catch {
@@ -139,16 +137,20 @@ export function createFederatedCategoryTrustStore(
   config: RecommendationFederatedCategoryTrustConfig = {}
 ): RecommendationFederatedCategoryTrustStore {
   if (config === null || typeof config !== "object") invalidConfig();
-  const trustedOrigins = originList(config.trustedVocabularyOrigins, LIMITS.maxTrustedVocabularyOrigins);
-  const targetOrigins = originList(config.allowedExactMatchTargetOrigins, LIMITS.maxAllowedTargetOrigins);
+  // Each field is read once, so a getter cannot answer differently to the type check and the copy.
+  const { trustedVocabularyOrigins, allowedExactMatchTargetOrigins, mappings } = config;
+  const trustedOrigins = originList(trustedVocabularyOrigins, LIMITS.maxTrustedVocabularyOrigins);
+  const targetOrigins = originList(allowedExactMatchTargetOrigins, LIMITS.maxAllowedTargetOrigins);
 
   const exact = new Map<string, Set<string>>();
   const close = new Map<string, Set<string>>();
   const broader = new Map<string, Set<string>>();
-  const rows = config.mappings;
-  if (rows !== undefined && (!Array.isArray(rows) || rows.length > LIMITS.maxMappings)) invalidConfig();
+  const rows = mappings === undefined
+    ? []
+    : Array.isArray(mappings) ? snapshotArray(mappings, LIMITS.maxMappings) : null;
+  if (rows === null) invalidConfig();
   let mappingCount = 0;
-  for (const row of [...(rows ?? [])]) {
+  for (const row of rows) {
     if (row === null || typeof row !== "object" || Array.isArray(row)) invalidConfig();
     const { subject, predicate, object } = row;
     const from = normalizeFederatedCategoryIri(subject);

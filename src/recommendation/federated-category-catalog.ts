@@ -2,6 +2,7 @@ import { resolveRecommendationCatalogEntityFromIndex } from "./catalog-index.js"
 import type { RecommendationCatalogIndex } from "./catalog-index.js";
 import type { RecommendationCatalogEntityRef } from "./catalog.js";
 import { getFederatedCategoryWikidataId, type RecommendationFederatedCategoryClaim } from "./federated-category-claims.js";
+import { FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS, compareText, snapshotArray } from "./federated-category-internal.js";
 import {
   getFederatedCategoryRelations,
   type RecommendationFederatedCategoryTrustStore
@@ -54,10 +55,6 @@ const LIMITS = RECOMMENDATION_FEDERATED_CATEGORY_CATALOG_LIMITS;
 // different routes, the most direct route (same before broader, own IRI before a trusted claim, before a table hop) is reported, whatever order the claims arrived in.
 const VIA_ORDER = { none: 0, own_iri: 1, trusted_exact_match: 2, mapping_exact_match: 3 } as const;
 
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 function boundedMaxMatches(value: unknown): number {
   if (value === undefined) return LIMITS.defaultMaxMatches;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > LIMITS.hardMaxMatches) {
@@ -80,11 +77,14 @@ export function resolveFederatedCategoryClaimsToCatalog(
   if (!Array.isArray(claims) || options === null || typeof options !== "object") {
     throw new TypeError("Invalid federated category catalog input.");
   }
-  const maxMatches = boundedMaxMatches(options.maxMatches);
-  const relationOptions = options.maxBroaderDepth === undefined ? {} : { maxBroaderDepth: options.maxBroaderDepth };
+  // Every option is read once, up front.
+  const { store, maxMatches: requestedMaxMatches, maxBroaderDepth } = options;
+  const maxMatches = boundedMaxMatches(requestedMaxMatches);
+  const relationOptions = maxBroaderDepth === undefined ? {} : { maxBroaderDepth };
   // Snapshot before doing any work, so a caller changing the array later changes nothing. The
   // candidates are sorted below, so the order of the claims does not matter and is not sorted here.
-  const ordered = [...claims];
+  const ordered = snapshotArray(claims, FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS);
+  if (ordered === null) throw new TypeError("Too many federated category claims.");
 
   const candidates: Array<{
     categoryIri: string;
@@ -94,7 +94,7 @@ export function resolveFederatedCategoryClaimsToCatalog(
   }> = [];
   for (const claim of ordered) {
     // Throws on anything that is not a claim made by the normalizer.
-    const relations = getFederatedCategoryRelations(claim, options.store, relationOptions);
+    const relations = getFederatedCategoryRelations(claim, store, relationOptions);
     for (const identity of relations.same) {
       const id = getFederatedCategoryWikidataId(identity.iri);
       if (id !== null) candidates.push({ categoryIri: claim.categoryIri, id, relation: "same", via: identity.via });

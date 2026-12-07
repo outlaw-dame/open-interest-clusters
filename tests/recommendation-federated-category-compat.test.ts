@@ -82,7 +82,7 @@ test("Hashtag handling is unchanged for inputs without Category tags (byte-ident
 
 test("nothing outside the new modules imports them, so existing behavior cannot depend on categories", () => {
   const root = new URL("../src/recommendation/", import.meta.url);
-  const allowed = new Set(["federated-category-claims.js", "federated-category-trust.js", "federated-category-catalog.js", "federated-category-candidates.js"]);
+  const allowed = new Set(["federated-category-claims.js", "federated-category-trust.js", "federated-category-catalog.js", "federated-category-candidates.js", "federated-category-internal.js"]);
   const offenders: string[] = [];
   for (const name of readdirSync(root)) {
     if (!name.endsWith(".js") || allowed.has(name)) continue;

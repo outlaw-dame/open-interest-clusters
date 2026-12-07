@@ -298,3 +298,50 @@ test("flooding: sixteen hostile categories with exactMatch spam resolve to nothi
     assert.equal(getFederatedCategoryRelations(claim, store).same.length, 1);
   }
 });
+
+test("mapping rows and origin lists are copied at construction: a getter that grows the live array adds nothing", () => {
+  const rows: Array<{ subject: string; predicate: "exactMatch"; object: string }> = [];
+  rows.push({
+    subject: "https://a.example/c/one",
+    predicate: "exactMatch",
+    get object(): string {
+      for (let n = 0; n < 5; n += 1) rows.push({ subject: `https://a.example/c/extra${n}`, predicate: "exactMatch", object: Q638 });
+      return Q8341;
+    }
+  });
+  const store = createFederatedCategoryTrustStore({ mappings: rows });
+  assert.equal(store.mappingCount, 1);
+  const claim = claimFor({ type: "Category", id: "https://a.example/c/extra1", name: "x" }, "https://a.example");
+  assert.deepEqual(getFederatedCategoryRelations(claim, store).same.map((entry) => entry.via), ["own_iri"]);
+
+  const origins: string[] = ["https://one.example"];
+  Object.defineProperty(origins, "0", {
+    enumerable: true,
+    get(): string {
+      origins.push("https://two.example", "https://three.example");
+      return "https://one.example";
+    }
+  });
+  const originStore = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: origins });
+  assert.deepEqual(originStore.trustedVocabularyOrigins, ["https://one.example"]);
+});
+
+test("a growing array cannot get past the configuration limits", () => {
+  const origins: unknown[] = Array.from({ length: LIMITS.maxTrustedVocabularyOrigins }, (_, n) => `https://o${n}.example`);
+  Object.defineProperty(origins, "0", { enumerable: true, get(): string { origins.push("https://extra.example"); return "https://o0.example"; } });
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: origins as string[] });
+  assert.equal(store.trustedVocabularyOrigins.length, LIMITS.maxTrustedVocabularyOrigins);
+  assert.ok(!store.trustedVocabularyOrigins.includes("https://extra.example"));
+});
+
+test("configuration fields are read once, so a getter cannot pass the type check and then hand back something else", () => {
+  let reads = 0;
+  const config = {
+    get mappings(): never[] | string {
+      reads += 1;
+      return reads === 1 ? [] : "not an array";
+    }
+  };
+  assert.equal(createFederatedCategoryTrustStore(config as never).mappingCount, 0);
+  assert.equal(reads, 1);
+});

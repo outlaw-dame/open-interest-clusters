@@ -11,6 +11,7 @@ import {
   isRecommendationFederatedCategoryClaim,
   type RecommendationFederatedCategoryClaim
 } from "./federated-category-claims.js";
+import { FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS, compareText, snapshotArray } from "./federated-category-internal.js";
 import type { RecommendationFederatedCategoryTrustStore } from "./federated-category-trust.js";
 import type { RecommendationInterestTarget } from "./interest-signal.js";
 import type { RecommendationSourceTrustBoundary } from "./source-adapter.js";
@@ -86,10 +87,6 @@ const HASHTAG_SHAPE = new RegExp(`^[\\p{Letter}\\p{Number}_]{1,${LIMITS.maxHasht
 const NUMERIC_ONLY = /^\d+$/u;
 const affinityBrand = new WeakSet<object>();
 
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 function hashtagToken(label: string): string | null {
   const token = normalizeHashtag(label);
   return HASHTAG_SHAPE.test(token) && !NUMERIC_ONLY.test(token) ? token : null;
@@ -107,10 +104,13 @@ export function resolveFederatedCategoryAffinity(
   if (!Array.isArray(claims) || options === null || typeof options !== "object") {
     throw new TypeError("Invalid federated category affinity input.");
   }
-  if (options.labelFallback !== undefined && typeof options.labelFallback !== "boolean") {
+  // Every option is read once, up front.
+  const { index, store, maxBroaderDepth, labelFallback } = options;
+  if (labelFallback !== undefined && typeof labelFallback !== "boolean") {
     throw new TypeError("Invalid federated category label fallback flag.");
   }
-  const snapshot = [...claims];
+  const snapshot = snapshotArray(claims, FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS);
+  if (snapshot === null) throw new TypeError("Too many federated category claims.");
   for (const claim of snapshot) {
     if (!isRecommendationFederatedCategoryClaim(claim)) throw new TypeError("Invalid federated category claim.");
   }
@@ -122,10 +122,10 @@ export function resolveFederatedCategoryAffinity(
     )
     .slice(0, LIMITS.maxClaims);
 
-  const catalog = resolveFederatedCategoryClaimsToCatalog(sortedClaims, options.index, {
+  const catalog = resolveFederatedCategoryClaimsToCatalog(sortedClaims, index, {
     maxMatches: 64,
-    ...(options.maxBroaderDepth === undefined ? {} : { maxBroaderDepth: options.maxBroaderDepth }),
-    ...(options.store === undefined ? {} : { store: options.store })
+    ...(maxBroaderDepth === undefined ? {} : { maxBroaderDepth }),
+    ...(store === undefined ? {} : { store })
   });
   truncated ||= catalog.truncated;
 
@@ -142,7 +142,7 @@ export function resolveFederatedCategoryAffinity(
     const entityIds = new Set(matches.map((match) => `${match.entityRef.source}:${match.entityRef.id}`));
     const interestIds = new Set(matches.flatMap((match) => [...match.topicIds, ...match.canonicalTagIds]));
     const tags = new Set<string>();
-    if (matches.length === 0 && options.labelFallback !== false) {
+    if (matches.length === 0 && labelFallback !== false) {
       for (const claim of group) {
         for (const label of claim.labels) {
           const token = hashtagToken(label.text);
@@ -196,7 +196,10 @@ export function buildFederatedCategoryTopicCandidates(
   if (!Array.isArray(affinities) || options === null || typeof options !== "object") {
     throw new TypeError("Invalid federated category candidate input.");
   }
-  const checked = [...affinities].map(requireAffinity);
+  const { sourceId, observedAt, trustBoundary } = options;
+  const snapshot = snapshotArray(affinities, FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS);
+  if (snapshot === null) throw new TypeError("Too many federated category affinities.");
+  const checked = snapshot.map(requireAffinity);
   const candidates = checked.map((affinity) => {
     const state: RecommendationCandidateVerificationState = affinity.publishers.some((publisher) => publisher.authenticated)
       ? "source_asserted"
@@ -208,7 +211,7 @@ export function buildFederatedCategoryTopicCandidates(
       nativeId: affinity.categoryIri,
       verification: { state },
       availability: "unknown",
-      observedAt: options.observedAt,
+      observedAt,
       metadata: {
         displayName: affinity.displayName,
         canonicalInterestIds: affinity.canonicalInterestIds,
@@ -218,10 +221,10 @@ export function buildFederatedCategoryTopicCandidates(
       },
       provenance: affinity.publishers.map((publisher) => ({
         kind: "public_object_category",
-        sourceId: options.sourceId,
+        sourceId,
         sourceItemId: publisher.origin,
-        observedAt: options.observedAt,
-        trustBoundary: options.trustBoundary ?? "remote_provider"
+        observedAt,
+        trustBoundary: trustBoundary ?? "remote_provider"
       }))
     });
   });
