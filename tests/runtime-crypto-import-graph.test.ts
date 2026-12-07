@@ -1,51 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { crawl, isNodeBuiltin, rel, specifiersIn } from "./import-graph-helper.js";
 
 // A static look at the compiled files, not a bundler run: esbuild is not a dependency of this package.
-// (The bundler measurement is in docs/crypto-provider.md, with the command that produced it.) The test
-// follows `import`/`export ... from` and literal `import("...")` specifiers from dist/src/index.js, and
-// records every specifier that is not a relative file. Type-only imports are gone from the output, and
-// an import whose specifier is built at run time is invisible here on purpose: that is how the Node
-// provider keeps `node:crypto` out of the static graph, and it is covered by its own tests.
-
-const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
-const SPECIFIER = /(?:^|[\n;])\s*(?:import|export)\b[^;'"`]*?\bfrom\s*["']([^"']+)["']|(?:^|[\n;])\s*import\s*["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/gu;
-
-interface Graph { files: Map<string, string[]>; externals: Map<string, string[]> }
-
-function specifiersOf(file: string): string[] {
-  const text = readFileSync(file, "utf8");
-  return [...text.matchAll(SPECIFIER)].map((m) => (m[1] ?? m[2] ?? m[3]) as string);
-}
-
-function crawl(entry: string): Graph {
-  const files = new Map<string, string[]>();
-  const externals = new Map<string, string[]>();
-  const queue = [resolve(SRC, entry)];
-  while (queue.length > 0) {
-    const file = queue.pop() as string;
-    if (files.has(file)) continue;
-    const imports = specifiersOf(file);
-    files.set(file, imports);
-    for (const specifier of imports) {
-      if (specifier.startsWith(".")) {
-        const target = resolve(dirname(file), specifier);
-        assert.ok(existsSync(target), `${relative(SRC, file)} imports a missing file ${specifier}`);
-        queue.push(target);
-      } else {
-        const name = relative(SRC, file);
-        externals.set(specifier, [...(externals.get(specifier) ?? []), name]);
-      }
-    }
-  }
-  return { files, externals };
-}
-
-const isNodeBuiltin = (specifier: string): boolean => specifier.startsWith("node:") || ["crypto", "fs", "fs/promises", "path", "url", "module", "timers/promises", "buffer", "os", "stream", "util", "events", "http", "https", "net", "zlib", "child_process"].includes(specifier);
-const rel = (file: string): string => relative(SRC, file);
+// (The bundler measurement is in docs/crypto-provider.md, with the command that produced it.) The crawler
+// lives in tests/import-graph-helper.ts. It follows `import`/`export ... from` and literal `import("...")`
+// specifiers, and records every specifier that is not a relative file. Type-only imports are gone from the
+// output, and an import whose specifier is built at run time is invisible here on purpose: that is how the
+// Node provider keeps `node:crypto` out of the static graph, and it is covered by its own tests.
 
 const ROOT = crawl("index.js");
 
@@ -104,6 +66,6 @@ test("the static scanner sees the kinds of import statements the compiler emits"
     'const m = await import("node:fs/promises");',
     'import {\n  c,\n  d\n} from "node:module";'
   ].join("\n");
-  const found = [...sample.matchAll(SPECIFIER)].map((m) => m[1] ?? m[2] ?? m[3]);
+  const found = specifiersIn(sample);
   assert.deepEqual(found, ["node:crypto", "node:path", "./x.js", "node:url", "node:fs/promises", "node:module"]);
 });

@@ -1,4 +1,3 @@
-import type { KeyObject } from "node:crypto";
 import { resolveDefaultCryptoProvider } from "../runtime/crypto-provider-default.js";
 import {
   CryptoProviderError,
@@ -12,6 +11,7 @@ import {
   type CryptoPublicKeyInput,
   type CryptoSignatureAlgorithm
 } from "../runtime/crypto-provider.js";
+import { base64ToBytes, bytesEqual, utf8Bytes } from "../runtime/bytes.js";
 import { bytesToHex } from "../runtime/sync-crypto.js";
 import { nonceAccepted } from "./proof-nonce.js";
 import { registerVerifiedProofResult } from "./proof-registry.js";
@@ -101,9 +101,22 @@ export type RecommendationHttpSignatureMessage =
       body?: Uint8Array;
     };
 
+/**
+ * The shape of a Node `KeyObject` that this file's types need, so the declaration does not import
+ * `node:crypto` and a consumer without `@types/node` still compiles. It is for source compatibility
+ * only: a real `KeyObject` is assignable to it, and that is all it promises. At run time the verifier
+ * takes a key object only when the crypto provider recognises it as its own (`isNativeKey`), which for
+ * the Node provider means a genuine `KeyObject` instance. Any other object is read as a JWK and
+ * refused with `invalid_key` if it is not one.
+ */
+export interface RecommendationHttpSignatureKeyObjectLike {
+  readonly type: string;
+  readonly asymmetricKeyType?: string | undefined;
+}
+
 export interface RecommendationHttpSignatureResolvedKey {
-  /** A public KeyObject, an SPKI PEM string or a public JWK. Private keys and shared secrets are refused. */
-  key: KeyObject | string | Record<string, unknown>;
+  /** A public key object (a Node `KeyObject`, or a platform key the crypto provider recognises), an SPKI PEM string or a public JWK. Private keys and shared secrets are refused. */
+  key: RecommendationHttpSignatureKeyObjectLike | string | Record<string, unknown>;
   /**
    * Required for RSA keys (PSS and PKCS#1 v1.5 share a key type). Optional for Ed25519 and P-256. If a
    * signature names an algorithm, it has to equal this one.
@@ -343,12 +356,12 @@ function percentEncodeUnreserved(bytes: Uint8Array): string {
 
 function formDecode(input: string): Uint8Array {
   const out: number[] = [];
-  const bytes = Buffer.from(input, "utf8");
+  const bytes = utf8Bytes(input);
   for (let i = 0; i < bytes.length; i += 1) {
     const b = bytes[i] as number;
     if (b === 0x2b) out.push(0x20);
     else if (b === 0x25) {
-      const hex = bytes.subarray(i + 1, i + 3).toString("latin1");
+      const hex = String.fromCharCode(...bytes.subarray(i + 1, i + 3));
       if (!/^[0-9A-Fa-f]{2}$/u.test(hex)) refuse("component_unavailable");
       out.push(Number.parseInt(hex, 16));
       i += 2;
@@ -359,13 +372,13 @@ function formDecode(input: string): Uint8Array {
 
 function queryParamValue(message: NormalizedMessage, name: string): string {
   if (message.query === undefined) return refuse("component_unavailable");
-  const wanted = Buffer.from(formDecode(name));
+  const wanted = formDecode(name);
   let found: string | undefined;
   for (const pair of message.query.split("&")) {
     const at = pair.indexOf("=");
     const rawName = at < 0 ? pair : pair.slice(0, at);
     const rawValue = at < 0 ? "" : pair.slice(at + 1);
-    if (Buffer.from(formDecode(rawName)).equals(wanted)) {
+    if (bytesEqual(formDecode(rawName), wanted)) {
       // Two parameters with one name make the component ambiguous.
       if (found !== undefined) refuse("component_unavailable");
       found = percentEncodeUnreserved(formDecode(rawValue));
@@ -461,7 +474,7 @@ async function checkLegacyDigest(crypto: CryptoProvider, value: string, body: Ui
     if (algorithm === undefined) continue;
     if (!BASE64.test(encoded) || encoded.length % 4 !== 0) refuse("digest_mismatch");
     known += 1;
-    if (!constantTimeEqual(crypto, new Uint8Array(Buffer.from(encoded, "base64")), await sha(crypto, algorithm, body))) refuse("digest_mismatch");
+    if (!constantTimeEqual(crypto, base64ToBytes(encoded), await sha(crypto, algorithm, body))) refuse("digest_mismatch");
   }
   if (known === 0) refuse("digest_mismatch");
 }
@@ -749,7 +762,7 @@ async function buildRfc9421(message: NormalizedMessage, policy: NormalizedPolicy
   }
   return {
     standard: "rfc9421", keyId, claimedAlgorithm, signature: sig.value.value,
-    base: new Uint8Array(Buffer.from(lines.join("\n"), "utf8")),
+    base: utf8Bytes(lines.join("\n")),
     covered,
     created, expires, nonce, label: member.key, dateMs: undefined, bodySha256
   };
@@ -851,8 +864,8 @@ async function buildCavage(message: NormalizedMessage, crypto: CryptoProvider): 
   }
   return {
     standard: "cavage", keyId, claimedAlgorithm: params.algorithm,
-    signature: new Uint8Array(Buffer.from(params.signature, "base64")),
-    base: new Uint8Array(Buffer.from(lines.join("\n"), "utf8")),
+    signature: base64ToBytes(params.signature),
+    base: utf8Bytes(lines.join("\n")),
     covered: names, created, expires, nonce: undefined, label: undefined, dateMs, bodySha256
   };
 }

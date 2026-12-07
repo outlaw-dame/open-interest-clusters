@@ -123,6 +123,7 @@ export type {
   RecommendationHttpSignatureAlgorithm,
   RecommendationHttpSignatureFailure,
   RecommendationHttpSignatureMessage,
+  RecommendationHttpSignatureKeyObjectLike,
   RecommendationHttpSignatureResolvedKey,
   RecommendationHttpSignatureKeyRequest,
   RecommendationHttpSignatureNonceInfo,

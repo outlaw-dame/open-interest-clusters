@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 
 import {
   verifyRecommendationHttpMessageSignature,
+  type RecommendationHttpSignatureKeyObjectLike,
   type RecommendationHttpSignatureMessage,
   type RecommendationHttpSignaturePolicy,
   type RecommendationHttpSignatureResolvedKey
@@ -171,6 +172,20 @@ test("a Node KeyObject works with the Node provider and is refused by the Web Cr
   assert.equal((await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(undefined, keys))).verified, true);
   assert.equal((await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(nodeProvider, keys))).verified, true);
   assert.equal(reason(await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(webProvider, keys))), "invalid_key");
+});
+
+test("the key type is structural, but only a real key object is accepted at run time", async () => {
+  // Source compatibility: a real KeyObject still type-checks as the key, and so does a plain object with the same fields.
+  const real: RecommendationHttpSignatureKeyObjectLike = createPublicKey(pem("test-key-ed25519"));
+  const lookalike: RecommendationHttpSignatureKeyObjectLike = { type: "public", asymmetricKeyType: "ed25519" };
+  const asResolved: RecommendationHttpSignatureResolvedKey[] = [{ key: real }, { key: lookalike }];
+  assert.equal(asResolved.length, 2);
+  // The runtime does not follow the type: the lookalike is not a key object, so it is read as a JWK and refused.
+  for (const [name, provider] of PROVIDERS) {
+    const refused = await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(provider, { "test-key-ed25519": { key: lookalike } }));
+    assert.equal(reason(refused), "invalid_key", name);
+  }
+  assert.equal((await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(nodeProvider, { "test-key-ed25519": { key: real } }))).verified, true);
 });
 
 // --- a broken provider fails closed ------------------------------------------------------------------

@@ -4,6 +4,8 @@
 // Duplicate dictionary keys, duplicate parameter keys, decimals, dates, display strings and bare
 // dictionary keys are refused instead of being given the RFC's last-one-wins treatment.
 
+import { base64ToBytes, bytesToBase64 } from "../runtime/bytes.js";
+
 export type SfBareItem =
   | { kind: "integer"; value: number }
   | { kind: "string"; value: string }
@@ -134,9 +136,9 @@ class Reader {
     // Require canonical padding. Node's decoder would otherwise accept unpadded or garbled input.
     if (body.length % 4 !== 0 || !BASE64_BODY.test(body)) fail();
     this.pos = end + 1;
-    const decoded = Buffer.from(body, "base64");
-    if (decoded.toString("base64") !== body) fail();
-    return new Uint8Array(decoded);
+    const decoded = base64ToBytes(body);
+    if (bytesToBase64(decoded) !== body) fail();
+    return decoded;
   }
 
   integer(): number {
@@ -234,7 +236,7 @@ function serializeBare(item: SfBareItem): string {
     case "string": return serializeSfString(item.value);
     case "token": return item.value;
     case "boolean": return item.value ? "?1" : "?0";
-    case "bytes": return `:${Buffer.from(item.value).toString("base64")}:`;
+    case "bytes": return `:${bytesToBase64(item.value)}:`;
   }
 }
 
