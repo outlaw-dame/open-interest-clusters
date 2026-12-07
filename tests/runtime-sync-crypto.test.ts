@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import vm from "node:vm";
 
 import { sha256Bytes } from "../src/runtime/hash.js";
 import { bytesToHex, randomUuid, sha256HexSync, sha256Sync, timingSafeEqualBytes } from "../src/runtime/sync-crypto.js";
@@ -35,6 +36,39 @@ test("sha256Bytes does not modify its input and returns a fresh array", () => {
   first[0] = (first[0] as number) ^ 0xff;
   assert.deepEqual(data, copy);
   assert.equal(bytesToHex(sha256Bytes(data)), KNOWN[1]?.[1]);
+});
+
+test("a Uint8Array from another realm is bytes, and sha256Bytes and sha256Sync accept and refuse the same things", () => {
+  const foreign = vm.runInNewContext("new Uint8Array([97, 98, 99])") as Uint8Array;
+  assert.equal(foreign instanceof Uint8Array, false, "the fixture really is from another realm");
+  assert.equal(bytesToHex(sha256Bytes(foreign)), KNOWN[1]?.[1]);
+  assert.equal(bytesToHex(sha256Sync(foreign)), KNOWN[1]?.[1]);
+  const foreignBuffer = vm.runInNewContext("Buffer.from('abc')", { Buffer }) as Uint8Array;
+  assert.equal(bytesToHex(sha256Bytes(foreignBuffer)), KNOWN[1]?.[1]);
+
+  const refused: unknown[] = [
+    new Uint16Array([97, 98, 99]), new Uint8ClampedArray([97, 98, 99]), new Int8Array([97, 98, 99]), new DataView(new ArrayBuffer(3)),
+    new ArrayBuffer(3), [97, 98, 99], { length: 3 }, null, undefined, 3,
+    vm.runInNewContext("new Uint8ClampedArray(3)"), vm.runInNewContext("new Uint16Array(3)"),
+    // A view of another type cannot pass by claiming to be a Uint8Array.
+    Object.defineProperty(new Uint16Array(3), Symbol.toStringTag, { value: "Uint8Array" }),
+    { [Symbol.toStringTag]: "Uint8Array", length: 3 }
+  ];
+  for (const input of refused) {
+    assert.throws(() => sha256Bytes(input as Uint8Array), TypeError);
+    assert.throws(() => sha256Sync(input as Uint8Array), TypeError);
+  }
+});
+
+test("sha256Bytes takes bytes and nothing else: no string, array, array-like or other typed array is hashed as zeros", () => {
+  const notBytes: unknown[] = ["abc", [97, 98, 99], { length: 3 }, new Uint16Array([97, 98, 99]), new Uint8ClampedArray([97, 98, 99]), new DataView(new ArrayBuffer(3)), new ArrayBuffer(3), null, undefined, 3];
+  for (const input of notBytes) {
+    assert.throws(() => sha256Bytes(input as Uint8Array), (error: unknown) => error instanceof TypeError && error.message === "sha256Bytes expects a Uint8Array.");
+  }
+  // A Node Buffer is a Uint8Array, and so is a view that does not start at the beginning of its buffer.
+  assert.equal(bytesToHex(sha256Bytes(Buffer.from("abc"))), KNOWN[1]?.[1]);
+  const shifted = new Uint8Array(enc.encode("xxabcyy").buffer, 2, 3);
+  assert.equal(bytesToHex(sha256Bytes(shifted)), KNOWN[1]?.[1]);
 });
 
 test("sha256Sync gives the same bytes as the portable implementation, for bytes and text", () => {

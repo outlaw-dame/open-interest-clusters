@@ -1,5 +1,6 @@
 import {
   CryptoProviderError,
+  decodePublicKeyPem,
   guardCryptoProvider,
   type CryptoEcdsaCurve,
   type CryptoHashAlgorithm,
@@ -59,18 +60,23 @@ function describe(key: NodeKeyObject): CryptoPublicKey {
 function buildNodeProvider(nc: NodeCrypto): CryptoProvider {
   const keys = new WeakMap<object, NodeKeyObject>();
 
+  const fromSpki = (der: Uint8Array): NodeKeyObject => {
+    const key = nc.createPublicKey({ key: der as unknown as Buffer, format: "der", type: "spki" });
+    // OpenSSL tolerates bytes after the structure and non-minimal lengths. Only the canonical encoding
+    // is accepted, so every provider reads the same bytes as the same key.
+    const canonical = key.export({ format: "der", type: "spki" });
+    if (canonical.length !== der.length || !nc.timingSafeEqual(canonical, der)) throw new CryptoProviderError("invalid_key");
+    return key;
+  };
+
   const toKeyObject = (input: CryptoPublicKeyInput): NodeKeyObject => {
     switch (input.format) {
+      // `createPublicKey(pem)` would read the first block and ignore whatever follows it. The text is
+      // decoded here instead, under the same rules as the Web Crypto provider, and then treated as SPKI.
       case "pem":
-        return nc.createPublicKey(input.pem);
-      case "spki": {
-        const key = nc.createPublicKey({ key: input.der as unknown as Buffer, format: "der", type: "spki" });
-        // OpenSSL tolerates bytes after the structure and non-minimal lengths. Only the canonical encoding
-        // is accepted, so every provider reads the same bytes as the same key.
-        const canonical = key.export({ format: "der", type: "spki" });
-        if (canonical.length !== input.der.length || !nc.timingSafeEqual(canonical, input.der)) throw new CryptoProviderError("invalid_key");
-        return key;
-      }
+        return fromSpki(decodePublicKeyPem(input.pem));
+      case "spki":
+        return fromSpki(input.der);
       case "jwk":
         return nc.createPublicKey({ key: input.jwk as import("node:crypto").JsonWebKey, format: "jwk" });
       case "native":

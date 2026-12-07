@@ -1,4 +1,5 @@
 import { bytesToHex, sha256Bytes } from "./hash.js";
+import { isUint8Array } from "./uint8-array.js";
 
 export { bytesToHex };
 
@@ -28,8 +29,11 @@ function findNativeCreateHash(): NativeCreateHash | undefined {
 
 let nativeCreateHash: NativeCreateHash | undefined | null = null;
 
-/** SHA-256 of `data` as a fresh 32 byte `Uint8Array`. Accepts text, which is hashed as UTF-8. */
+/** SHA-256 of `data` as a fresh 32 byte `Uint8Array`. Accepts text, which is hashed as UTF-8. Any other input than a `Uint8Array` or a string throws a `TypeError`. */
 export function sha256Sync(data: Uint8Array | string): Uint8Array {
+  // Checked here, before the native hash, which would also take a DataView or a Uint16Array and hash their
+  // raw bytes. Without this the same call would be refused on one platform and answered on another.
+  if (typeof data !== "string" && !isUint8Array(data)) throw new TypeError("sha256Sync expects a Uint8Array or a string.");
   const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
   if (nativeCreateHash === null) nativeCreateHash = findNativeCreateHash();
   if (nativeCreateHash !== undefined) {

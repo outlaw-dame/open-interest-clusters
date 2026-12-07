@@ -1,6 +1,7 @@
 import { timingSafeEqualBytes } from "./sync-crypto.js";
 import {
   CryptoProviderError,
+  decodePublicKeyPem,
   guardCryptoProvider,
   type CryptoEcdsaCurve,
   type CryptoHashAlgorithm,
@@ -14,7 +15,8 @@ import {
 // It reads nothing from the platform at import time and has no module imports besides this package's own.
 //
 // Not covered, because Web Crypto has no such primitive: secp256k1. The provider says so in
-// `supportsSignature`, and an attempt to import a secp256k1 key is refused as `unsupported`.
+// `supportsSignature`. A secp256k1 key is still described when imported (so the caller sees the same key
+// type as from the Node provider), but it can never verify anything here.
 // Ed25519 depends on the runtime. Current Node, Deno and Bun have it; for browsers see docs/crypto-provider.md.
 
 const HASH_NAMES: Record<CryptoHashAlgorithm, string> = { "sha-256": "SHA-256", "sha-384": "SHA-384", "sha-512": "SHA-512" };
@@ -38,8 +40,12 @@ function readTlv(bytes: Uint8Array, offset: number): Tlv {
   if (length & 0x80) {
     const count = length & 0x7f;
     if (count < 1 || count > 3 || start + count > bytes.length) throw new CryptoProviderError("invalid_key");
+    // DER wants the shortest form: no long form for a length under 128, no leading zero in the length bytes.
+    // Node refuses anything else, so this keeps both providers reading the same bytes as the same key.
+    if (bytes[start] === 0) throw new CryptoProviderError("invalid_key");
     length = 0;
     for (let i = 0; i < count; i += 1) length = length * 256 + (bytes[start + i] as number);
+    if (length < 0x80) throw new CryptoProviderError("invalid_key");
     start += count;
   }
   const end = start + length;
@@ -118,18 +124,6 @@ function describeJwk(jwk: Readonly<Record<string, unknown>>): CryptoPublicKey {
   throw new CryptoProviderError("invalid_key");
 }
 
-function pemToDer(pem: string): Uint8Array {
-  const match = /^\s*-----BEGIN PUBLIC KEY-----([A-Za-z0-9+/=\s]+)-----END PUBLIC KEY-----\s*$/u.exec(pem);
-  if (match === null) throw new CryptoProviderError("invalid_key");
-  const body = (match[1] as string).replace(/\s+/gu, "");
-  if (body.length === 0 || body.length % 4 !== 0) throw new CryptoProviderError("invalid_key");
-  try {
-    return Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
-  } catch {
-    throw new CryptoProviderError("invalid_key");
-  }
-}
-
 // --- The provider ---------------------------------------------------------------------------------
 
 interface Material {
@@ -182,21 +176,24 @@ function buildWebCryptoProvider(webCrypto: Crypto): CryptoProvider {
       if (input.format === "jwk") {
         material = { format: "jwk", jwk: { ...input.jwk }, info: describeJwk(input.jwk), imported: new Map() };
       } else {
-        const der = input.format === "pem" ? pemToDer(input.pem) : input.der.slice();
+        const der = input.format === "pem" ? decodePublicKeyPem(input.pem) : input.der.slice();
         material = { format: "spki", der, info: describeSpki(der), imported: new Map() };
       }
       const { info } = material;
-      if (info.type === "ec" && info.curve === "secp256k1") throw new CryptoProviderError("unsupported");
+      const handle: CryptoPublicKey = { ...info };
+      // Web Crypto cannot read this curve at all, so there is nothing to import. Only the description is returned.
+      const readable = !(info.type === "ec" && info.curve === "secp256k1");
       // Import once with the natural parameters, so a bad point or a runtime without the algorithm is
       // reported here and not as a bad signature later.
-      const natural = importParams(info, "sha-256", "rsa-pkcs1-v1_5");
-      try {
-        await cryptoKeyFor(material, natural.algorithm, natural.key);
-      } catch (error) {
-        const name = (error as { name?: unknown } | null)?.name;
-        throw new CryptoProviderError(name === "NotSupportedError" ? "unsupported" : "invalid_key");
+      if (readable) {
+        const natural = importParams(info, "sha-256", "rsa-pkcs1-v1_5");
+        try {
+          await cryptoKeyFor(material, natural.algorithm, natural.key);
+        } catch (error) {
+          const name = (error as { name?: unknown } | null)?.name;
+          throw new CryptoProviderError(name === "NotSupportedError" ? "unsupported" : "invalid_key");
+        }
       }
-      const handle: CryptoPublicKey = { ...info };
       materials.set(handle, material);
       return handle;
     },
