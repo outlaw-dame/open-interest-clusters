@@ -41,7 +41,7 @@ Copied unchanged from https://github.com/bluesky-social/atproto-interop-tests, w
 
 ## fep-2fa1-examples.json
 
-The JSON examples from FEP-2fa1 (Federated Categories, status DRAFT, no version number, `dateReceived` 2026-11-04), read from the main branch on 2026-11-30. The FEP is CC0. Each entry is copied as written, with one repair: the Appendix A stub has a trailing comma in the FEP text, which is invalid JSON, so the comma is removed. The `summaryEvent` and `lautiEvent` keys are the embedded-category examples, `videoApplicationCategory` and `instanceJazzCategory` are the full category objects, and `appendixAStub` is the HOWTO stub. If the FEP text changes, these may no longer match it.
+The JSON examples from FEP-2fa1 (Federated Categories, status DRAFT, no version number, `dateReceived` 2026-11-04), read from the main branch on 2026-11-30. The FEP is CC0. Each entry is copied as written, with one repair: the Appendix A stub has a trailing comma in the FEP text, which is invalid JSON, so the comma is removed. The `summaryEvent` and `lautiEvent` keys are the embedded-category examples, `videoApplicationCategory` and `instanceJazzCategory` are the full category objects, and `appendixAStub` is the HOWTO stub. The text was read again on 2026-12-07: the JSON examples are the same, and the only change in the file is one added sentence about an "uncategorized" category. If the FEP text changes, these may no longer match it.
 
 ## hashtag-golden-no-category.json
 

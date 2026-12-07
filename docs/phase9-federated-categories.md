@@ -1,8 +1,20 @@
 # Phase 9 (proposed): consuming federated categories (FEP-2fa1)
 
-**Status: PROPOSED. Design approved by the maintainer; implementation not started. Nothing here is implemented, and no code, dependency or version change comes with it.**
+**Status: steps 1 to 3 IMPLEMENTED (unreleased), step 4 HELD. The design was approved by the maintainer. The new code is additive: new exports, no new dependency, no version bump, and no existing output changes. Step 4 (wiring into the live ActivityPub and Mastodon sources, and the new explanation reason code) is not built, on purpose, until FEP-2fa1 leaves DRAFT (open question 6).**
 
-This page proposes a consumer-only Phase 9 built on [FEP-2fa1, Federated Categories](https://codeberg.org/fediverse/fep/raw/branch/main/fep/2fa1/fep-2fa1.md). I read the main branch text, status DRAFT, `dateReceived` 2026-11-04 (tracking issue: [fediverse/fep#974](https://codeberg.org/fediverse/fep/issues/974)). No version number exists, so the details below can change. Where I paraphrase a MUST or SHOULD, check the FEP itself before coding.
+What exists, by step:
+
+| Step | State | Where |
+| --- | --- | --- |
+| 1. Claim normalizer and bounds | Done | `federated-category-claims.ts`, new provenance kind `public_object_category` |
+| 2. Trust store and matching | Done | `federated-category-trust.ts` |
+| 3. Catalog mapping, and candidate and signal builders | Done, as pure opt-in builders | `federated-category-catalog.ts`, `federated-category-candidates.ts` |
+| 4. Live source wiring and the explanation reason code | **Held** | nothing |
+| 5. Docs | This page, README, roadmap, changelog | |
+
+The rest of this page is the approved design. "What was built" near the end lists where the code differs from it.
+
+This page proposes a consumer-only Phase 9 built on [FEP-2fa1, Federated Categories](https://codeberg.org/fediverse/fep/raw/branch/main/fep/2fa1/fep-2fa1.md). I read the main branch text, status DRAFT, `dateReceived` 2026-11-04 (tracking issue: [fediverse/fep#974](https://codeberg.org/fediverse/fep/issues/974)), on 2026-11-30 for the design and again on 2026-12-07 before finishing steps 1 to 3. Between the two reads, the only difference is one added sentence under the tagging rules: a category meaning "uncategorized" SHOULD NOT be used in `tag`, and a publisher MAY federate the category its context implies instead. Nothing in the claim shape, the consumer rules or the examples changed, and that sentence needs no consumer code. No version number exists, so the details below can change. Where I paraphrase a MUST or SHOULD, check the FEP itself before coding.
 
 ## Goals and non-goals
 
@@ -31,7 +43,7 @@ Shape of a claim after normalization (field names are a sketch):
 - `scheme`: `inScheme`, kept for display only (the FEP says consumers MAY ignore it).
 - `exactMatch`, `closeMatch`, `broader`: bounded lists of IRIs.
 
-A new provenance kind, for example `public_object_category`, would be added to `RECOMMENDATION_CANDIDATE_PROVENANCE_KINDS` in `candidate-domain.ts`. This is additive, but it widens a union, so any exhaustive `switch` over provenance kinds will stop compiling until it handles the new member. Step 1 below includes finding those places. I have not yet searched for all of them. Earlier phases added kinds such as `instance_directory_metadata` the same way, and I would follow that precedent.
+A new provenance kind, `public_object_category`, was added to `RECOMMENDATION_CANDIDATE_PROVENANCE_KINDS` in `candidate-domain.ts`. This is additive, but it widens a union, so any exhaustive `switch` over provenance kinds will stop compiling until it handles the new member. Step 1 included finding those places. There were none: the kind list is only read through the shared set, and `tsc` has no exhaustive switch over it, so nothing needed a new case. Earlier phases added kinds such as `instance_directory_metadata` the same way, and I would follow that precedent.
 
 The candidate itself would have kind `topic`. Its verification state would be `source_asserted` at most, and `unverified_hint` when the claim's origin is not authenticated. Nothing in the engine reaches `authority_verified` or `canonical` from a tag. The structured explanation would gain one additive reason code (for example `from_object_category`), with no IRIs in the output, as today.
 
@@ -132,6 +144,33 @@ Hashtag parsing is untouched. An object with both (as in the LAUTI example) yiel
 4. **Is the label-as-hashtag fallback on by default?** Recommendation: yes, because it only reuses the existing hashtag path and adds no new trust.
 5. **Support SSSOM TSV directly or a simpler JSON table?** Recommendation: a plain JSON table first, SSSOM import later, since SSSOM is only mentioned in an appendix.
 6. **Wait for the FEP to leave DRAFT?** Recommendation: build steps 1 to 3 now, since they are small and isolated. Hold step 4 until the claim shape settles or the doc is re-checked against the FEP.
+
+## What was built (steps 1 to 3), and where it differs from the design
+
+Modules (all in `src/recommendation/`, exported from the root):
+
+- `federated-category-claims.ts`: `normalizeActivityPubCategoryTag` and `normalizeActivityPubCategoryTags`, `normalizeFederatedCategoryIri`, `getFederatedCategoryWikidataId`, the limits and the fixed refusal reasons. A claim is frozen, branded (a clone or parsed JSON is not a claim) and bound to a `publisherOrigin`. That origin must be the origin the object was fetched from, never the object's own `id` or `attributedTo`, because the object picks those itself.
+- `federated-category-trust.ts`: `createFederatedCategoryTrustStore`, `getTrustedFederatedCategoryExactMatches`, `getFederatedCategoryRelations`, `areFederatedCategoryClaimsSame`. The default store is empty and trusts nothing. Options B and C fill the same store.
+- `federated-category-catalog.ts`: `resolveFederatedCategoryClaimsToCatalog`, which reduces Wikidata IRIs to Q-ids and uses the entity lookup hashtags already use.
+- `federated-category-candidates.ts`: `resolveFederatedCategoryAffinity`, `buildFederatedCategoryTopicCandidates` and `getFederatedCategoryInterestTargets`. Pure, opt-in, and called by nothing else in the package.
+
+Differences from the design, so nobody has to find them in the code:
+
+- **IRIs.** A category `id` must be https. Relation values and mapping rows may be `http://www.wikidata.org/entity/Q...`, which is rewritten to https, and no other http IRI is accepted. No port at all is accepted (stricter than the table above, because it reuses `normalizePublicHttpsOrigin`). A fragment is accepted only on `inScheme`. Any other IRI on the Wikidata host that is not a plain entity IRI is refused. The result is the WHATWG URL form, so an internationalized host appears as punycode and a look-alike host stays a different IRI.
+- **Bounds.** 16 claims per object (extras dropped in sorted IRI order and counted), 8 values per relation and 8 `nameMap` entries (over the limit refuses that claim), 128 characters per label, 2048 per IRI, 35 per language tag, and 256 tag entries scanned (over that refuses the whole array). Refusals are one of nine fixed reasons with a count, never caller text.
+- **Rule 3 is stricter.** The design allowed "both trusted, or the shared IRI is a locally trusted hub". The code needs both claimants to have their own trusted edge, or the operator's table to say so. A hub on its own does not make an untrusted claim trusted, because that is the attack the FEP warns about.
+- **Option B** needs the claim's publisher origin on the trusted list, marked authenticated by the caller, and the category `id` on that same origin. The design also suggested requiring an attestation at `protocol_native` with an `https_origin` proof. That is not checked here. The caller's authenticated flag stands in for it, so the caller owns that decision.
+- **Matching.** Only a one-hop table lookup follows trusted identities. A claim's own `closeMatch` and `broader` are never read. `broader` from the operator's table is off by default and capped at depth 3.
+- **Not implemented: the per-origin fan-out cap** (open question 3). It needs counters over time, and where those live is a placement decision under `privacy-model.md`. The per-object and per-call caps are in. The candidate builder reads at most 1024 claims and returns at most 64 categories per call.
+- **Candidates.** One `topic` candidate per category IRI, `nativeId` is that IRI, and the IRI is never put in `metadata.tags`. Verification is `unverified_hint`, or `source_asserted` when a publisher origin was marked authenticated, and never higher. Provenance has one `public_object_category` entry per publisher origin. `languages` stays empty, because the language of a label says nothing about the language of the content.
+- **Label fallback** is on by default (open question 4), only for categories the catalog does not match, and only for labels that are already a single hashtag-shaped word after `normalizeHashtag`. "Live music" is not turned into `livemusic`.
+- **Signals.** `getFederatedCategoryInterestTargets` returns entity, canonical interest and hashtag targets with no polarity, weight or action. It creates no signal, so the caller's consent path decides. Nothing here reads a profile, and categories are used for positive affinity only.
+- **Explanations.** The existing structured explanation already accepts these candidates and shows only the provenance kind and trust boundary, with no IRI, origin or label (tested). The `from_object_category` reason code is held with step 4.
+- **Fixtures** are the FEP's own examples in `tests/fixtures/fep-2fa1-examples.json`. The Appendix A stub is repaired (its trailing comma removed) and says so in the file. Other tests use adversarial inputs: wrong types, oversized maps, language-tag abuse, bidi and control characters, userinfo, IDN look-alikes, `javascript:` and `data:` IRIs, cycles and long `broader` chains, and `__proto__` keys.
+
+### What step 4 will do, and why it waits
+
+Step 4 would call these builders from the ActivityPub public outbox adapter and the Mastodon directory source (a new method behind an opt-in option, as `mastodon-public-directory-source.md` describes), and add the `from_object_category` reason code. Held, because it changes served output and the reason code list, and the FEP is still a DRAFT. Re-read the FEP before starting it.
 
 ### Update after Mastodon 5.0
 
