@@ -1,0 +1,46 @@
+{
+  "featured": [
+    {
+      "kind": "account_featured",
+      "tag": "opensource",
+      "sourceUrl": "https://social.example/@a/tagged/OpenSource",
+      "observedAt": "2026-09-25T00:00:00.000Z",
+      "historyUses": 0,
+      "historyAccounts": 0,
+      "confidence": 0.95,
+      "accountId": "42",
+      "featuredTagId": "7",
+      "statusesCount": 23,
+      "lastStatusAt": "2026-07-30T10:00:00.000Z"
+    },
+    {
+      "kind": "account_featured",
+      "tag": "jazz",
+      "sourceUrl": "https://social.example/@a/tagged/Jazz",
+      "observedAt": "2026-09-25T00:00:00.000Z",
+      "historyUses": 0,
+      "historyAccounts": 0,
+      "confidence": 0.95,
+      "accountId": "42",
+      "featuredTagId": "8",
+      "statusesCount": 2
+    }
+  ],
+  "trending": [
+    {
+      "kind": "instance_trending",
+      "tag": "saxophone",
+      "sourceUrl": "https://social.example/tags/Saxophone",
+      "observedAt": "2026-09-25T00:00:00.000Z",
+      "historyUses": 9,
+      "historyAccounts": 3,
+      "confidence": 0.35
+    }
+  ],
+  "hashtags": [
+    "saxophone",
+    "jazz",
+    "jazz",
+    "opensource"
+  ]
+}

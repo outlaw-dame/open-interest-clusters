@@ -25,6 +25,11 @@ const ENTITY_SOURCE_SET = new Set<string>(RECOMMENDATION_CATALOG_ENTITY_SOURCES)
 const WIKIDATA_ID_PATTERN = /^Q[1-9][0-9]{0,15}$/u;
 const DBPEDIA_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_()'.,-]{0,255}$/u;
 
+/** True when `id` is a well-formed Wikidata item id such as `Q638`. */
+export function isRecommendationCatalogWikidataId(id: string): boolean {
+  return WIKIDATA_ID_PATTERN.test(id);
+}
+
 function normalizeEntityLookupInput(input: RecommendationCatalogEntityLookupInput): RecommendationCatalogEntityLookupInput {
   if (input === null || typeof input !== "object") {
     throw new TypeError("Invalid recommendation catalog entity lookup input.");
@@ -35,7 +40,7 @@ function normalizeEntityLookupInput(input: RecommendationCatalogEntityLookupInpu
   if (typeof input.id !== "string" || input.id.trim() !== input.id || input.id.length === 0 || input.id.length > 256) {
     throw new TypeError("Invalid recommendation catalog entity lookup id.");
   }
-  if (input.source === "wikidata" && !WIKIDATA_ID_PATTERN.test(input.id)) {
+  if (input.source === "wikidata" && !isRecommendationCatalogWikidataId(input.id)) {
     throw new TypeError("Invalid recommendation catalog Wikidata lookup id.");
   }
   if (input.source === "dbpedia" && (!DBPEDIA_ID_PATTERN.test(input.id) || input.id.includes("://"))) {

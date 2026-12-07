@@ -1,0 +1,73 @@
+{
+  "_source": "Examples copied from FEP-2fa1 (Federated Categories), status DRAFT, dateReceived 2026-11-04, text read 2026-11-30 from https://codeberg.org/fediverse/fep/raw/branch/main/fep/2fa1/fep-2fa1.md. The FEP is CC0. Only the stub in appendixAStub differs from the FEP text: the FEP has a trailing comma after exactMatch, which is invalid JSON, so it is removed here.",
+  "summaryEvent": {
+    "type": "Event",
+    "id": "https://instance.example/event/1",
+    "name": "Jazz evening",
+    "tag": [
+      {
+        "type": "Category",
+        "id": "https://instance.example/vocab/topic/music",
+        "name": "Music",
+        "summary": "Covers creative work or art using sound.",
+        "inScheme": "https://w3id.org/fep/2fa1#Topic",
+        "closeMatch": "https://events.example/vocab/category/music",
+        "exactMatch": [
+          "https://www.wikidata.org/entity/Q638",
+          "https://app.example/vocab/topic/music"
+        ]
+      }
+    ]
+  },
+  "lautiEvent": {
+    "type": "Event",
+    "id": "https://lauti.example/events/8010",
+    "name": "Jazz evening",
+    "tag": [
+      {
+        "type": "Category",
+        "id": "https://lauti.example/vocab/type/concert",
+        "nameMap": { "de": "Konzert", "en": "Concert" },
+        "inScheme": "https://w3id.org/fep/2fa1#Form"
+      },
+      {
+        "type": "Category",
+        "id": "https://lauti.example/vocab/topic/jazz",
+        "name": "Jazz",
+        "inScheme": "https://w3id.org/fep/2fa1#Topic"
+      },
+      { "type": "Hashtag", "name": "#Saxophone" },
+      { "type": "Hashtag", "name": "#Jazz" }
+    ]
+  },
+  "videoApplicationCategory": {
+    "type": "Category",
+    "id": "https://video-application.example/vocab/category/music",
+    "nameMap": { "en": "Music", "de": "Musik", "fr": "Musique" },
+    "summary": "Covers creative work or art that is using sound or music.",
+    "inScheme": "https://w3id.org/fep/2fa1#Topic",
+    "closeMatch": "https://event-application.example/vocab/category/music",
+    "exactMatch": [
+      "https://event-application.example/vocab/topic/jazz",
+      "http://www.wikidata.org/entity/Q638"
+    ]
+  },
+  "instanceJazzCategory": {
+    "type": "Category",
+    "id": "https://event-instance.example/vocab/topic/jazz",
+    "name": "Jazz",
+    "summary": "Jazz music and events.",
+    "inScheme": "https://w3id.org/fep/2fa1#Topic",
+    "exactMatch": [
+      "https://event-application.example/vocab/topic/jazz",
+      "http://www.wikidata.org/entity/Q8341"
+    ],
+    "broader": "http://www.wikidata.org/entity/Q638"
+  },
+  "appendixAStub": {
+    "type": "Category",
+    "id": "https://video-instance.example/vocab/category/HOWTO",
+    "name": "How-to",
+    "exactMatch": "https://video-application.example/vocab/category/HOWTO"
+  }
+}

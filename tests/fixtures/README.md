@@ -38,3 +38,11 @@ Copied unchanged from https://github.com/bluesky-social/atproto-interop-tests, w
 ## Other files
 
 `http-signature-vectors.json`, `data-integrity-eddsa-jcs-2022-vectors.json` and `public-api-surface.json` are described in the tests that use them. `public-api-surface.json` is generated: see `tests/public-api-surface.test.ts`.
+
+## fep-2fa1-examples.json
+
+The JSON examples from FEP-2fa1 (Federated Categories, status DRAFT, no version number, `dateReceived` 2026-11-04), read from the main branch on 2026-11-30. The FEP is CC0. Each entry is copied as written, with one repair: the Appendix A stub has a trailing comma in the FEP text, which is invalid JSON, so the comma is removed. The `summaryEvent` and `lautiEvent` keys are the embedded-category examples, `videoApplicationCategory` and `instanceJazzCategory` are the full category objects, and `appendixAStub` is the HOWTO stub. The text was read again on 2026-12-07: the JSON examples are the same, and the only change in the file is one added sentence about an "uncategorized" category. If the FEP text changes, these may no longer match it.
+
+## hashtag-golden-no-category.json
+
+What the Mastodon featured and trending hashtag readers and `normalizeHashtag` return for a fixed set of inputs that carry no `Category` tag. It was generated from the code at `704a93e` (main, before the federated category modules existed) and from the Phase 9 branch, and the two outputs are byte-identical. The test compares against it so that adding category handling cannot change hashtag behavior unnoticed.
