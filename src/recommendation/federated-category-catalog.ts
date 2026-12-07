@@ -1,7 +1,7 @@
 import { resolveRecommendationCatalogEntityFromIndex } from "./catalog-index.js";
 import type { RecommendationCatalogIndex } from "./catalog-index.js";
 import type { RecommendationCatalogEntityRef } from "./catalog.js";
-import { getFederatedCategoryWikidataId, type RecommendationFederatedCategoryClaim } from "./federated-category-claims.js";
+import { getFederatedCategoryWikidataId, isRecommendationFederatedCategoryClaim, type RecommendationFederatedCategoryClaim } from "./federated-category-claims.js";
 import { FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS, compareText, snapshotArray } from "./federated-category-internal.js";
 import { orderFederatedCategoryItems, selectFederatedCategoryClaims } from "./federated-category-order.js";
 import {
@@ -104,6 +104,12 @@ export function resolveFederatedCategoryClaimsToCatalog(
   const ordered = snapshotArray(claims, FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS);
   if (ordered === null) throw new TypeError("Too many federated category claims.");
 
+  // Anything that is not a claim made by the normalizer gets one fixed refusal, whatever it is and
+  // however many claims there are (null, a primitive, a plain or foreign object).
+  for (const claim of ordered) {
+    if (!isRecommendationFederatedCategoryClaim(claim)) throw new TypeError("Invalid federated category claim.");
+  }
+
   let truncated = false;
   // One resolution per distinct (category IRI, trusted targets): claims that repeat a category give
   // the store the same question, so it is asked once.
@@ -122,7 +128,6 @@ export function resolveFederatedCategoryClaimsToCatalog(
     if (current === undefined || compareCandidates(candidate, current) < 0) best.set(key, candidate);
   };
   for (const claim of selected.claims) {
-    // Throws on anything that is not a claim made by the normalizer.
     const key = JSON.stringify([claim.categoryIri, getTrustedFederatedCategoryExactMatches(claim, store)]);
     let relations = resolved.get(key);
     if (relations === undefined) {

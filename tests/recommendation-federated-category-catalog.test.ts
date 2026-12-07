@@ -337,3 +337,18 @@ test("the match limit gives each origin a turn: a flood from one origin does not
   assert.equal(result.matches.length, 2);
   assert.ok(result.matches.some((match) => match.entityRef.id === "Q638"));
 });
+
+test("every malformed claim gets the same fixed refusal, with few claims or many", () => {
+  const index = createRecommendationCatalogIndex(normalizeRecommendationCatalog(RECOMMENDATION_GLOBAL_ENTITY_CATALOG_V1));
+  const real = normalizeActivityPubCategoryTags([{ type: "Category", id: "https://a.example/c/x", name: "x" }], { publisherOrigin: "https://a.example" }).claims[0]!;
+  const bad: unknown[] = [null, undefined, 1, "text", [], {}, { ...real }, Object.freeze({ ...real }), JSON.parse(JSON.stringify(real))];
+  for (const entry of bad) {
+    for (const filler of [0, 1_100]) {
+      const claims = [...Array.from({ length: filler }, () => real), entry] as never;
+      assert.throws(
+        () => resolveFederatedCategoryClaimsToCatalog(claims, index),
+        (error: unknown) => error instanceof TypeError && error.message === "Invalid federated category claim."
+      );
+    }
+  }
+});
