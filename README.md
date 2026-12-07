@@ -202,7 +202,7 @@ import {
 import { createWebCryptoProvider } from "@memory/open-interest-clusters/crypto-provider";
 ```
 
-esbuild builds a consumer of both subpaths for `browser` and `neutral` with no errors, and Bun runs it. It has not been run in a real browser or in Deno. TypeScript users without `@types/node` need `skipLibCheck: true`. What is and is not on the subpaths, and the measurements, are in [`docs/runtime-neutrality.md`](docs/runtime-neutrality.md).
+esbuild builds a consumer of both subpaths for `browser` and `neutral` with no errors, and Bun runs it. It has not been run in a real browser or in Deno. The two subpaths type-check without `@types/node` and with `skipLibCheck: false`; the root still needs `@types/node`. What is and is not on the subpaths, and the measurements, are in [`docs/runtime-neutrality.md`](docs/runtime-neutrality.md).
 
 Additional exports:
 

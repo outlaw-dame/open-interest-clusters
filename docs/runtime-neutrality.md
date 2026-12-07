@@ -110,17 +110,17 @@ What the Bun run did: SHA-256 of `abc` gave `ba7816bf...15ad`, the profile store
 
 ### TypeScript consumers
 
-`tsc --noEmit` with `"types": []` (no `@types/node` installed) resolves the subpath types under both `NodeNext` and `Bundler` resolution when `skipLibCheck` is `true`. With `skipLibCheck: false` both fail:
+`RecommendationHttpSignatureResolvedKey.key` used to be typed with Node's `KeyObject`, which left `import type { KeyObject } from "node:crypto"` in `http-message-signature.d.ts`. With no `@types/node` and `skipLibCheck: false`, `tsc` failed on that line with TS2307. The key is now `RecommendationHttpSignatureKeyObjectLike | string | Record<string, unknown>`, where the interface is just `{ readonly type: string; readonly asymmetricKeyType?: string | undefined }`. A real `KeyObject` is assignable to it, so callers that pass one still compile. This only widens an input type.
 
-```text
-dist/src/recommendation/http-message-signature.d.ts(1,32): error TS2307: Cannot find module 'node:crypto' or its corresponding type declarations.
-```
+The interface is for source compatibility, not a promise about what runs. At run time only an object the crypto provider recognises as its own key is used as a key object (for the Node provider, a genuine `KeyObject` instance). A plain `{ type: "public" }` type-checks and is then read as a JWK and refused as `invalid_key`, on every provider. `tests/recommendation-http-message-signature-provider.test.ts` covers that.
 
-The cause is one line, `import type { KeyObject } from "node:crypto"`. It is erased from the JavaScript, so it does not affect bundling, but it stays in the declaration file because `RecommendationHttpSignatureResolvedKey.key` is typed `KeyObject | string | Record<string, unknown>`. It was not changed: a `KeyObject` instance is not assignable to `Record<string, unknown>`, so dropping or loosening it changes an exported signature. `./crypto-provider` alone does not reach this file. Options, none taken yet:
+What was measured, from the `pnpm pack` tarball installed in a directory outside the repo, TypeScript 5, `strict`, `skipLibCheck: false`, `"types": []` and no `@types/node` installed:
 
-1. Document the requirement: a TypeScript app that imports `./portable` needs `@types/node` or `skipLibCheck: true`.
-2. Replace `KeyObject` with a small structural interface of the members the code reads. Callers keep compiling, but the exported type is wider.
-3. Move the `KeyObject` form behind a separate type-only subpath.
+- A file importing `./portable` and `./crypto-provider` (the HTTP verifier types, `createWebCryptoProvider`, `guardCryptoProvider`) compiles with no errors under `moduleResolution` `NodeNext` and `Bundler`.
+- Importing a type from the package root, with the same settings, still fails: `atproto-multikey.d.ts(1,32): error TS2307: Cannot find module 'node:crypto'`. `importAtprotoMultikey` and `importEd25519Multikey` return a `KeyObject`, which is an output type and cannot be made structural without breaking callers. The root needs `@types/node` (or `skipLibCheck: true`).
+- The root compiles with `@types/node` installed.
+
+`tests/portable-subpaths.test.ts` now also walks the `.d.ts` files reachable from each subpath and fails on a `node:` import, a `NodeJS.` name, a `Buffer` name or `KeyObject`.
 
 ## What stays Node-only
 

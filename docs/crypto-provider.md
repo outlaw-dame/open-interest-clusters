@@ -166,7 +166,7 @@ An earlier version of this page measured the HTTP verifier in a `vm` context wit
 
 ### TypeScript declaration files
 
-`http-message-signature.d.ts` still has `import type { KeyObject } from "node:crypto"`. With no `@types/node` installed, `tsc` resolves the subpath types under `NodeNext` and `Bundler` only when `skipLibCheck` is `true`. With `skipLibCheck: false` it fails with TS2307. The line was left alone because `KeyObject` is part of the exported key type and changing it changes a public signature. The three ways forward (document the requirement, widen to a structural interface, or a type-only subpath) are described in [`runtime-neutrality.md`](runtime-neutrality.md#typescript-consumers).
+The declarations reachable from `./portable` and `./crypto-provider` import nothing from `node:` and name no Node types, so a TypeScript app with no `@types/node` and `skipLibCheck: false` compiles against them. The HTTP verifier's `key` is typed with a small structural interface, `RecommendationHttpSignatureKeyObjectLike`, instead of Node's `KeyObject`. A real `KeyObject` is still accepted by the type and by the Node provider; the interface does not make any other object a valid key at run time. The package root still needs `@types/node`, because `importAtprotoMultikey` returns a `KeyObject`. Details and the exact check are in [`runtime-neutrality.md`](runtime-neutrality.md#typescript-consumers).
 
 ### Options for a fully clean root
 
@@ -189,7 +189,7 @@ The interface can already name secp256k1 (`{ name: "ecdsa", curve: "secp256k1", 
 ## Next steps
 
 1. Move `verifyRecommendationObjectIntegrityProof` onto a provider. It needs `decodeBase58` and the Ed25519 multikey decoding split out of `atproto-multikey.ts`, so that file's remaining `node:crypto` import (for the ATProto curves) is not pulled in. The raw 32-byte key can be wrapped in an SPKI prefix and passed as `{ format: "spki" }`.
-2. Decide what to do about the `KeyObject` type import (see above).
+2. The `KeyObject` type import is gone from the portable declarations (see above). The root still has it in `atproto-multikey`.
 3. Decide between options C and D for the ATProto verifiers.
 
 ## Tests

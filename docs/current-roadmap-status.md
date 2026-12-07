@@ -213,7 +213,7 @@ Adds `CryptoProvider` with Node and Web Crypto implementations, a guard that mak
 
 ### Post Phase 8: portable subpaths (unreleased)
 
-Adds `./portable` and `./crypto-provider` to `exports`, replaces `node:timers/promises` and `Buffer` in the code they reach, and adds a test that fails if either subpath picks up a Node import or global. A consumer of both bundles with esbuild for `browser` and `neutral` and runs under Bun 1.2.14. It has not been run in a real browser or Deno, the root still does not bundle, and TypeScript users without `@types/node` need `skipLibCheck: true`. Still Node-only: the `node:url` source adapters, the synchronous `node:crypto` ATProto and object integrity verifiers, and the file and `createRequire` modules. See [`runtime-neutrality.md`](runtime-neutrality.md).
+Adds `./portable` and `./crypto-provider` to `exports`, replaces `node:timers/promises` and `Buffer` in the code they reach, and adds a test that fails if either subpath picks up a Node import or global. A consumer of both bundles with esbuild for `browser` and `neutral` and runs under Bun 1.2.14. It has not been run in a real browser or Deno, the root still does not bundle, and TypeScript users without `@types/node` compile against the two subpaths with `skipLibCheck: false`; only the root needs `@types/node`. Still Node-only: the `node:url` source adapters, the synchronous `node:crypto` ATProto and object integrity verifiers, and the file and `createRequire` modules. See [`runtime-neutrality.md`](runtime-neutrality.md).
 
 ## Other important work not to confuse with the candidate/onboarding dependency chain
 
