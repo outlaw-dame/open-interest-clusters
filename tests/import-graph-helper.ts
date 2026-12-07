@@ -17,8 +17,12 @@ export function specifiersIn(text: string): string[] {
   return [...text.matchAll(SPECIFIER)].map((m) => (m[1] ?? m[2] ?? m[3]) as string);
 }
 
-/** Follows relative specifiers from an entry (a path under dist/src) and records every non-relative one. */
-export function crawl(entry: string): Graph {
+/**
+ * Follows relative specifiers from an entry (a path under dist/src) and records every non-relative one.
+ * With `declarations` set it walks the `.d.ts` files instead (the entry names a `.d.ts`, and a `./x.js`
+ * specifier means `./x.d.ts`), which is what a TypeScript consumer type-checks.
+ */
+export function crawl(entry: string, declarations = false): Graph {
   const files = new Map<string, string[]>();
   const externals = new Map<string, string[]>();
   const queue = [resolve(SRC, entry)];
@@ -30,7 +34,7 @@ export function crawl(entry: string): Graph {
     files.set(file, imports);
     for (const specifier of imports) {
       if (specifier.startsWith(".")) {
-        const target = resolve(dirname(file), specifier);
+        const target = resolve(dirname(file), declarations ? specifier.replace(/\.js$/u, ".d.ts") : specifier);
         assert.ok(existsSync(target), `${rel(file)} imports a missing file ${specifier}`);
         queue.push(target);
       } else {

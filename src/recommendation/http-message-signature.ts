@@ -1,4 +1,3 @@
-import type { KeyObject } from "node:crypto";
 import { resolveDefaultCryptoProvider } from "../runtime/crypto-provider-default.js";
 import {
   CryptoProviderError,
@@ -98,9 +97,22 @@ export type RecommendationHttpSignatureMessage =
       body?: Uint8Array;
     };
 
+/**
+ * The shape of a Node `KeyObject` that this file's types need, so the declaration does not import
+ * `node:crypto` and a consumer without `@types/node` still compiles. It is for source compatibility
+ * only: a real `KeyObject` is assignable to it, and that is all it promises. At run time the verifier
+ * takes a key object only when the crypto provider recognises it as its own (`isNativeKey`), which for
+ * the Node provider means a genuine `KeyObject` instance. Any other object is read as a JWK and
+ * refused with `invalid_key` if it is not one.
+ */
+export interface RecommendationHttpSignatureKeyObjectLike {
+  readonly type: string;
+  readonly asymmetricKeyType?: string | undefined;
+}
+
 export interface RecommendationHttpSignatureResolvedKey {
-  /** A public KeyObject, an SPKI PEM string or a public JWK. Private keys and shared secrets are refused. */
-  key: KeyObject | string | Record<string, unknown>;
+  /** A public key object (a Node `KeyObject`, or a platform key the crypto provider recognises), an SPKI PEM string or a public JWK. Private keys and shared secrets are refused. */
+  key: RecommendationHttpSignatureKeyObjectLike | string | Record<string, unknown>;
   /**
    * Required for RSA keys (PSS and PKCS#1 v1.5 share a key type). Optional for Ed25519 and P-256. If a
    * signature names an algorithm, it has to equal this one.

@@ -34,6 +34,21 @@ test("there are portable subpaths to check", () => {
 for (const { key, file } of SUBPATHS) {
   const entry = entryOf(file);
 
+  test(`${key}: its emitted declarations need no Node types`, () => {
+    // A consumer with skipLibCheck off and no @types/node type-checks these files, so none may import a Node
+    // module or name a Node-only type. Comments are ignored; the declaration entry is the one next to the code.
+    const { files, externals } = crawl(entry.replace(/\.js$/u, ".d.ts"), true);
+    const imports = [...externals].filter(([specifier]) => isNodeBuiltin(specifier)).map(([specifier, from]) => `${specifier} <- ${[...new Set(from)].join(", ")}`);
+    assert.deepEqual(imports, [], `${key} declarations import a Node module`);
+    const offenders: string[] = [];
+    for (const path of files.keys()) {
+      const code = codeOnly(readFileSync(path, "utf8"));
+      const names = [...code.matchAll(/\b(NodeJS\.\w+|Buffer\w*|KeyObject)\b/gu)].map((m) => m[0]);
+      if (names.length > 0) offenders.push(`${rel(path)}: ${[...new Set(names)].join(", ")}`);
+    }
+    assert.deepEqual(offenders, [], `${key} declarations name a Node type`);
+  });
+
   test(`${key}: nothing it imports statically names a Node built-in`, () => {
     const { externals } = crawl(entry);
     const offenders = [...externals]

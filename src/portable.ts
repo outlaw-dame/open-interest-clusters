@@ -477,6 +477,7 @@ export {
   type RecommendationHttpSignatureMessage,
   type RecommendationHttpSignatureNonceInfo,
   type RecommendationHttpSignaturePolicy,
+  type RecommendationHttpSignatureKeyObjectLike,
   type RecommendationHttpSignatureResolvedKey,
   type RecommendationHttpSignatureResult,
   type RecommendationHttpSignatureStandard,
