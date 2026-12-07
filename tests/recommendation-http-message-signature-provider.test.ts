@@ -383,6 +383,20 @@ test("a provider whose importPublicKey never settles ends as provider_timeout", 
   assert.equal(reason(result), "provider_timeout");
 });
 
+test("a timeout on the last hash leaves the nonce unspent, so the retry verifies; a replay after that is refused", async () => {
+  const { message, keys } = nonceRequest();
+  const seen = new Set<string>();
+  const acceptNonce = (info: { nonce: string }): boolean => !seen.has(info.nonce) && Boolean(seen.add(info.nonce));
+  let stall = true;
+  const flaky = broken({ digest: (...args: unknown[]) => (stall ? never() : (nodeProvider.digest as (...a: unknown[]) => unknown)(...args)) });
+  const first = await verifyRecommendationHttpMessageSignature(message, policy(flaky, keys, { acceptNonce, cryptoTimeoutMs: 40 }));
+  assert.equal(reason(first), "provider_timeout");
+  assert.equal(seen.size, 0, "the nonce was not spent");
+  stall = false;
+  assert.equal((await verifyRecommendationHttpMessageSignature(message, policy(flaky, keys, { acceptNonce, cryptoTimeoutMs: 40 }))).verified, true);
+  assert.equal(reason(await verifyRecommendationHttpMessageSignature(message, policy(flaky, keys, { acceptNonce, cryptoTimeoutMs: 40 }))), "replayed");
+});
+
 test("a provider whose digest never settles ends as provider_timeout, for both standards", async () => {
   const hangs = broken({ digest: never });
   const rfc = await verifyRecommendationHttpMessageSignature(request("sig-b22"), policy(hangs, PSS, { cryptoTimeoutMs: 40, requiredComponents: { rfc9421: ["content-digest"] } }));

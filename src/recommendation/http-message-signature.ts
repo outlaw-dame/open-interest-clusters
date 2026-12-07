@@ -921,6 +921,10 @@ export async function verifyRecommendationHttpMessageSignature(
 
     if (!(await verifyPrimitive(crypto, prepared, candidate.base, candidate.signature))) refuse("signature_mismatch");
 
+    // Every provider call comes before the nonce is spent. If this hash timed out after the nonce was
+    // accepted, the caller's retry would be refused as a replay of a request that never got a verdict.
+    const signatureBaseSha256 = await sha256Label(crypto, candidate.base);
+
     if (candidate.nonce !== undefined && p.acceptNonce !== undefined) {
       const fresh = await nonceAccepted(p.acceptNonce, {
         keyId: candidate.keyId,
@@ -930,7 +934,6 @@ export async function verifyRecommendationHttpMessageSignature(
       if (!fresh) refuse("replayed");
     }
 
-    const signatureBaseSha256 = await sha256Label(crypto, candidate.base);
     const result = Object.freeze({
       verified: true as const,
       proofType: "http_message_signature" as const,
