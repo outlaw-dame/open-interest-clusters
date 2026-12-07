@@ -7,6 +7,7 @@ This page started as an audit of the "runtime-neutral" claim at 0.4.0 (`origin/m
 - The package root still cannot be bundled for a browser or for `platform=neutral`. esbuild 0.28.2 reports 13 unresolved Node imports in 11 files, down from 24 at the baseline.
 - Two new subpaths can be bundled: `@memory/open-interest-clusters/portable` and `@memory/open-interest-clusters/crypto-provider`. The root and its exports are unchanged.
 - A small consumer that imports from both subpaths bundles for `browser` and `neutral` with no errors and no `node:` imports.
+- On Node 20.11 to 20.15 `process.getBuiltinModule` does not exist (it arrived in 20.16 and 22.3), so the synchronous SHA-256 helpers use the plain JavaScript implementation there. See [`crypto-provider.md`](crypto-provider.md#node-2011-to-2015-hash-more-slowly).
 - That is a bundling result plus a run under Bun 1.2.14. Nothing here was run in a real browser, a Worker or Deno.
 
 ## Importing the portable parts
