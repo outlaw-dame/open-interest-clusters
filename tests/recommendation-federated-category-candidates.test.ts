@@ -233,7 +233,7 @@ test("no network, and nothing from a profile, signal or consent record goes in o
     const result = resolveFederatedCategoryAffinity(claims(FEP.lautiEvent.tag, "https://lauti.example"), { index });
     assert.deepEqual(Object.keys(result).sort(), ["affinities", "truncated"]);
     for (const affinity of result.affinities) {
-      assert.deepEqual(Object.keys(affinity).sort(), ["canonicalInterestIds", "categoryIri", "displayName", "entityIds", "publishers", "tags"]);
+      assert.deepEqual(Object.keys(affinity).sort(), ["canonicalInterestIds", "categoryIri", "displayName", "entityIds", "mappedByStore", "publishers", "tags"]);
     }
     buildFederatedCategoryTopicCandidates(result.affinities, CANDIDATE_OPTIONS);
   } finally {
@@ -292,7 +292,7 @@ test("one publisher with an authenticated and an unauthenticated claim counts as
     ...claims([tag("https://a.example/c/jazz", { name: "Jazz" })], "https://a.example", false)
   ];
   for (const ordered of [input, [...input].reverse()]) {
-    assert.deepEqual(resolveFederatedCategoryAffinity(ordered, { index }).affinities[0]!.publishers, [{ origin: "https://a.example", authenticated: true }]);
+    assert.deepEqual(resolveFederatedCategoryAffinity(ordered, { index }).affinities[0]!.publishers, [{ origin: "https://a.example", authenticated: true, idOnPublisherOrigin: true }]);
   }
 });
 
@@ -409,4 +409,37 @@ test("a trusted route outranks a bare catalog IRI when both compete for the last
   const result = resolveFederatedCategoryAffinity([...bare, ...legit], { index: wide, store });
   assert.equal(result.affinities.length, LIMITS.maxAffinities);
   assert.ok(result.affinities.some((entry) => entry.categoryIri === "https://zzz.example/c/music"));
+});
+
+test("source_asserted needs the publisher to own the category IRI, or the operator's table to name it", () => {
+  const state = (iri: string, origin: string, authenticated: boolean, store?: ReturnType<typeof createFederatedCategoryTrustStore>) => {
+    const { affinities } = resolveFederatedCategoryAffinity(claims([tag(iri, { name: "Music" })], origin, authenticated), { index, ...(store === undefined ? {} : { store }) });
+    return buildFederatedCategoryTopicCandidates(affinities, CANDIDATE_OPTIONS).map((candidate) => candidate.verification.state);
+  };
+  const Q638 = "https://www.wikidata.org/entity/Q638";
+  // An authenticated origin that calls Wikidata's entity its own category has not said anything about itself.
+  assert.deepEqual(state(Q638, "https://hostile.example", true), ["unverified_hint"]);
+  assert.deepEqual(state("https://elsewhere.example/c/music", "https://hostile.example", true), ["unverified_hint"]);
+  // Its own category, authenticated: source_asserted. Not authenticated: still only a hint.
+  assert.deepEqual(state("https://hostile.example/c/music", "https://hostile.example", true), ["source_asserted"]);
+  assert.deepEqual(state("https://hostile.example/c/music", "https://hostile.example", false), ["unverified_hint"]);
+  // The operator's table naming the IRI is explicit enough.
+  const mapped = createFederatedCategoryTrustStore({ mappings: [{ subject: Q638, predicate: "exactMatch", object: "https://m.example/c/music" }] });
+  assert.deepEqual(state(Q638, "https://hostile.example", true, mapped), ["source_asserted"]);
+  assert.deepEqual(state(Q638, "https://hostile.example", false, mapped), ["unverified_hint"]);
+  // A closeMatch row or an unrelated row is not enough.
+  const close = createFederatedCategoryTrustStore({ mappings: [{ subject: Q638, predicate: "closeMatch", object: "https://m.example/c/music" }] });
+  assert.deepEqual(state(Q638, "https://hostile.example", true, close), ["unverified_hint"]);
+});
+
+test("one publisher that owns the category is enough, and a foreign authenticated one adds nothing", () => {
+  const both = [
+    ...claims([tag("https://owner.example/c/music", { name: "Music" })], "https://owner.example", true),
+    ...claims([tag("https://owner.example/c/music", { name: "Music" })], "https://other.example", true)
+  ];
+  const { affinities } = resolveFederatedCategoryAffinity(both, { index });
+  assert.deepEqual(affinities[0]!.publishers.map((entry) => [entry.origin, entry.idOnPublisherOrigin]), [["https://other.example", false], ["https://owner.example", true]]);
+  assert.deepEqual(buildFederatedCategoryTopicCandidates(affinities, CANDIDATE_OPTIONS).map((entry) => entry.verification.state), ["source_asserted"]);
+  const foreignOnly = resolveFederatedCategoryAffinity(both.slice(1), { index }).affinities;
+  assert.deepEqual(buildFederatedCategoryTopicCandidates(foreignOnly, CANDIDATE_OPTIONS).map((entry) => entry.verification.state), ["unverified_hint"]);
 });
