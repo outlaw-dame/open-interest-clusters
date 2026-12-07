@@ -67,6 +67,7 @@ export * from "./recommendation/curated-account-set-candidate-source.js";
 export * from "./recommendation/federated-category-claims.js";
 export * from "./recommendation/federated-category-trust.js";
 export * from "./recommendation/federated-category-catalog.js";
+export * from "./recommendation/federated-category-candidates.js";
 export * from "./recommendation/curated-account-set-change-diff.js";
 export {
   deriveRecommendationCuratedSetReadAttestations,

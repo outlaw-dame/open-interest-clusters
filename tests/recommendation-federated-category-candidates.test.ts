@@ -1,0 +1,298 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import {
+  RECOMMENDATION_GLOBAL_ENTITY_CATALOG_V1,
+  createRecommendationCatalogIndex,
+  createRecommendationStructuredExplanation,
+  normalizeRecommendationCandidate,
+  normalizeRecommendationCatalog,
+  type RecommendationCatalog,
+  type RecommendationCandidate
+} from "../src/index.js";
+import {
+  RECOMMENDATION_FEDERATED_CATEGORY_AFFINITY_LIMITS,
+  buildFederatedCategoryTopicCandidates,
+  getFederatedCategoryInterestTargets,
+  resolveFederatedCategoryAffinity
+} from "../src/recommendation/federated-category-candidates.js";
+import {
+  normalizeActivityPubCategoryTags,
+  type RecommendationFederatedCategoryClaim
+} from "../src/recommendation/federated-category-claims.js";
+import { createFederatedCategoryTrustStore } from "../src/recommendation/federated-category-trust.js";
+
+const FEP = JSON.parse(readFileSync(new URL("../../tests/fixtures/fep-2fa1-examples.json", import.meta.url), "utf8")) as Record<string, any>;
+const LIMITS = RECOMMENDATION_FEDERATED_CATEGORY_AFFINITY_LIMITS;
+const NOW = "2026-09-25T00:00:00.000Z";
+const CANDIDATE_OPTIONS = { sourceId: "activitypub-public-objects", observedAt: NOW };
+
+// Same test catalog as the catalog tests: the shipped one knows Q638 but not Q8341.
+const base = normalizeRecommendationCatalog(RECOMMENDATION_GLOBAL_ENTITY_CATALOG_V1);
+const catalog: RecommendationCatalog = {
+  ...base,
+  topics: base.topics.map((topic) => topic.id === "music.releases"
+    ? { ...topic, entityRefs: [...(topic.entityRefs ?? []), { source: "wikidata" as const, id: "Q8341", label: "Jazz" }] }
+    : topic)
+};
+const index = createRecommendationCatalogIndex(catalog);
+
+function claims(tags: unknown[], origin: string, authenticated = false): RecommendationFederatedCategoryClaim[] {
+  return [...normalizeActivityPubCategoryTags(tags, { publisherOrigin: origin, publisherOriginAuthenticated: authenticated }).claims];
+}
+
+function tag(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { type: "Category", id, name: "Thing", ...extra };
+}
+
+test("an object with no Category tags, or only hashtags, gives no affinity and no candidates", () => {
+  const none = claims(FEP.lautiEvent.tag.filter((entry: any) => entry.type === "Hashtag"), "https://lauti.example");
+  const result = resolveFederatedCategoryAffinity(none, { index });
+  assert.deepEqual(result, { affinities: [], truncated: false });
+  assert.deepEqual(buildFederatedCategoryTopicCandidates(result.affinities, CANDIDATE_OPTIONS), []);
+});
+
+test("LAUTI example: the label fallback gives hashtag-style tokens, and the category IRI never becomes a tag", () => {
+  const result = resolveFederatedCategoryAffinity(claims(FEP.lautiEvent.tag, "https://lauti.example"), { index });
+  assert.deepEqual(result.affinities.map((entry) => [entry.categoryIri, entry.tags, entry.entityIds]), [
+    ["https://lauti.example/vocab/topic/jazz", ["jazz"], []],
+    ["https://lauti.example/vocab/type/concert", ["concert", "konzert"], []]
+  ]);
+  const candidates = buildFederatedCategoryTopicCandidates(result.affinities, CANDIDATE_OPTIONS);
+  for (const candidate of candidates) {
+    assert.equal(candidate.kind, "topic");
+    assert.equal(candidate.protocol, "activitypub");
+    assert.ok(candidate.metadata.tags.every((value) => !value.includes("/") && !value.includes(":")), "no IRI in tags");
+    assert.deepEqual(candidate.metadata.languages, []);
+  }
+  assert.equal(JSON.stringify(candidates.map((candidate) => candidate.metadata)).includes("lauti.example"), false);
+});
+
+test("the label fallback only takes hashtag-shaped labels and can be switched off", () => {
+  const input = claims([
+    tag("https://a.example/c/1", { name: "Live music" }),
+    tag("https://a.example/c/2", { name: "12345" }),
+    tag("https://a.example/c/3", { name: "Jazz!" }),
+    tag("https://a.example/c/4", { name: "ＪＡＺＺ" })
+  ], "https://a.example");
+  assert.deepEqual(resolveFederatedCategoryAffinity(input, { index }).affinities.map((entry) => [entry.categoryIri, entry.tags]), [
+    ["https://a.example/c/4", ["jazz"]]
+  ]);
+  assert.deepEqual(resolveFederatedCategoryAffinity(input, { index, labelFallback: false }), { affinities: [], truncated: false });
+  assert.throws(() => resolveFederatedCategoryAffinity(input, { index, labelFallback: "yes" as never }), /fallback/u);
+});
+
+test("catalog matches need trust, and a matched category does not also contribute label tokens", () => {
+  const input = claims([FEP.videoApplicationCategory], "https://video-application.example", true);
+  const untrusted = resolveFederatedCategoryAffinity(input, { index });
+  assert.deepEqual(untrusted.affinities.map((entry) => [entry.entityIds, entry.tags]), [[[], ["music", "musik", "musique"]]]);
+
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://video-application.example"] });
+  const trusted = resolveFederatedCategoryAffinity(input, { index, store });
+  assert.deepEqual(trusted.affinities.map((entry) => [entry.entityIds, entry.canonicalInterestIds.includes("music"), entry.tags]), [[["wikidata:Q638"], true, []]]);
+});
+
+test("a hostile category claiming exactMatch to Wikidata gets no catalog affinity, only its own label token", () => {
+  const input = claims([tag("https://evil.example/c/music", { name: "Casino", exactMatch: ["https://www.wikidata.org/entity/Q638"] })], "https://evil.example", true);
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://good.example"] });
+  const result = resolveFederatedCategoryAffinity(input, { index, store });
+  assert.deepEqual(result.affinities.map((entry) => [entry.entityIds, entry.canonicalInterestIds, entry.tags]), [[[], [], ["casino"]]]);
+});
+
+test("candidates are topics, never above source_asserted, and unverified without an authenticated origin", () => {
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://video-application.example"] });
+  const authenticated = resolveFederatedCategoryAffinity(claims([FEP.videoApplicationCategory], "https://video-application.example", true), { index, store });
+  const anonymous = resolveFederatedCategoryAffinity(claims([FEP.videoApplicationCategory], "https://video-application.example", false), { index, store });
+  const [a] = buildFederatedCategoryTopicCandidates(authenticated.affinities, CANDIDATE_OPTIONS);
+  const [b] = buildFederatedCategoryTopicCandidates(anonymous.affinities, CANDIDATE_OPTIONS);
+  assert.equal(a!.verification.state, "source_asserted");
+  assert.equal(b!.verification.state, "unverified_hint");
+  for (const candidate of [a!, b!]) {
+    assert.equal(candidate.verification.authority, undefined);
+    assert.equal(candidate.availability, "unknown");
+    assert.equal(candidate.uri, undefined);
+    assert.deepEqual(candidate.provenance.map((entry) => [entry.kind, entry.trustBoundary, entry.sourceId]), [["public_object_category", "remote_provider", "activitypub-public-objects"]]);
+  }
+  // Round trip through the normal candidate normalizer: the builder did not bend any rule.
+  assert.deepEqual(normalizeRecommendationCandidate(a), a);
+});
+
+test("two publishers of one category give one candidate with one provenance entry each, in any order", () => {
+  const first = claims([tag("https://shared.example/c/jazz", { name: "Jazz" })], "https://shared.example", true);
+  const second = claims([tag("https://shared.example/c/jazz", { name: "Jazz" })], "https://mirror.example", false);
+  const forward = resolveFederatedCategoryAffinity([...first, ...second], { index });
+  const backward = resolveFederatedCategoryAffinity([...second, ...first], { index });
+  assert.deepEqual(forward, backward);
+  const [candidate] = buildFederatedCategoryTopicCandidates(forward.affinities, CANDIDATE_OPTIONS);
+  assert.deepEqual(candidate!.provenance.map((entry) => entry.sourceItemId), ["https://mirror.example", "https://shared.example"]);
+  assert.equal(candidate!.verification.state, "source_asserted");
+});
+
+test("determinism: shuffled claims and a rebuilt run give identical affinities and candidates", () => {
+  const input = [
+    ...claims(FEP.lautiEvent.tag, "https://lauti.example"),
+    ...claims([FEP.videoApplicationCategory, FEP.instanceJazzCategory], "https://video-application.example", true)
+  ];
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://video-application.example"] });
+  const run = (value: RecommendationFederatedCategoryClaim[]) => {
+    const result = resolveFederatedCategoryAffinity(value, { index, store });
+    return JSON.stringify([result, buildFederatedCategoryTopicCandidates(result.affinities, CANDIDATE_OPTIONS)]);
+  };
+  const expected = run(input);
+  for (const shuffled of [[...input].reverse(), [...input.slice(2), ...input.slice(0, 2)]]) assert.equal(run(shuffled), expected);
+});
+
+test("the caller's claim array is not reordered or kept", () => {
+  const input = claims(FEP.lautiEvent.tag, "https://lauti.example").reverse();
+  const before = input.map((claim) => claim.categoryIri);
+  resolveFederatedCategoryAffinity(input, { index });
+  assert.deepEqual(input.map((claim) => claim.categoryIri), before);
+});
+
+test("bounds: claims over the limit are cut in sorted order and flagged", () => {
+  const many = Array.from({ length: LIMITS.maxClaims + 1 }, (_, i) =>
+    claims([tag(`https://flood.example/c/${String(i).padStart(5, "0")}`, { name: `t${i}` })], "https://flood.example")[0]!);
+  const result = resolveFederatedCategoryAffinity(many, { index });
+  assert.equal(result.truncated, true);
+  assert.equal(result.affinities.length, LIMITS.maxAffinities);
+  assert.equal(result.affinities[0]!.categoryIri, "https://flood.example/c/00000");
+  const atLimit = resolveFederatedCategoryAffinity(many.slice(0, LIMITS.maxAffinities), { index });
+  assert.equal(atLimit.truncated, false);
+  assert.equal(atLimit.affinities.length, LIMITS.maxAffinities);
+});
+
+test("bounds: publishers per category are capped, and tokens per category are capped", () => {
+  const crowd = Array.from({ length: LIMITS.maxPublishersPerCategory + 3 }, (_, i) =>
+    claims([tag("https://shared.example/c/jazz", { name: "Jazz" })], `https://p${String(i).padStart(3, "0")}.example`)[0]!);
+  const result = resolveFederatedCategoryAffinity(crowd, { index });
+  assert.equal(result.affinities[0]!.publishers.length, LIMITS.maxPublishersPerCategory);
+  assert.equal(result.truncated, true);
+  const [candidate] = buildFederatedCategoryTopicCandidates(result.affinities, CANDIDATE_OPTIONS);
+  assert.equal(candidate!.provenance.length, LIMITS.maxPublishersPerCategory);
+
+  const labels = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`l${String.fromCharCode(97 + i)}`, `word${i}`]));
+  const wide = resolveFederatedCategoryAffinity(claims([{ type: "Category", id: "https://w.example/c/1", nameMap: labels }], "https://w.example"), { index });
+  assert.ok(wide.affinities[0]!.tags.length <= LIMITS.maxTagsPerCategory);
+});
+
+test("forged inputs are refused: plain claims, plain affinities, parsed JSON", () => {
+  const real = claims([tag("https://a.example/c/jazz", { name: "Jazz" })], "https://a.example");
+  assert.throws(() => resolveFederatedCategoryAffinity([{ ...real[0]! }], { index }), /claim/u);
+  assert.throws(() => resolveFederatedCategoryAffinity("x" as never, { index }), /input/u);
+  const result = resolveFederatedCategoryAffinity(real, { index });
+  const forged = JSON.parse(JSON.stringify(result.affinities));
+  assert.throws(() => buildFederatedCategoryTopicCandidates(forged, CANDIDATE_OPTIONS), /affinity/u);
+  assert.throws(() => getFederatedCategoryInterestTargets(forged[0]), /affinity/u);
+  assert.throws(() => buildFederatedCategoryTopicCandidates("x" as never, CANDIDATE_OPTIONS), /input/u);
+  assert.throws(() => resolveFederatedCategoryAffinity(real, { index, store: { trustedVocabularyOrigins: [] } as never }), /trust store/u);
+});
+
+test("provenance rules still apply: a public category is never user-owned, and bad options are refused", () => {
+  const { affinities } = resolveFederatedCategoryAffinity(claims([tag("https://a.example/c/jazz", { name: "Jazz" })], "https://a.example"), { index });
+  assert.throws(() => buildFederatedCategoryTopicCandidates(affinities, { ...CANDIDATE_OPTIONS, trustBoundary: "user_owned" }), /user-owned/u);
+  assert.throws(() => buildFederatedCategoryTopicCandidates(affinities, { ...CANDIDATE_OPTIONS, observedAt: "yesterday" }), /timestamp/u);
+  assert.throws(() => buildFederatedCategoryTopicCandidates(affinities, { ...CANDIDATE_OPTIONS, sourceId: "" }), /source ID/u);
+});
+
+test("interest targets are entities, interests and hashtags, with no polarity, weight or action", () => {
+  const store = createFederatedCategoryTrustStore({ trustedVocabularyOrigins: ["https://video-application.example"] });
+  const [affinity] = resolveFederatedCategoryAffinity(claims([FEP.videoApplicationCategory], "https://video-application.example", true), { index, store }).affinities;
+  const targets = getFederatedCategoryInterestTargets(affinity!);
+  assert.ok(targets.some((target) => target.kind === "entity" && target.key === "wikidata:Q638"));
+  assert.ok(targets.every((target) => Object.keys(target).sort().join() === "key,kind"));
+  assert.ok(Object.isFrozen(targets) && targets.every(Object.isFrozen));
+  const tagOnly = resolveFederatedCategoryAffinity(claims([tag("https://a.example/c/jazz", { name: "Jazz" })], "https://a.example"), { index }).affinities[0]!;
+  assert.deepEqual(getFederatedCategoryInterestTargets(tagOnly), [{ kind: "hashtag", key: "jazz" }]);
+});
+
+test("the existing structured explanation covers a category candidate and shows no IRI, origin or label", () => {
+  const input = claims([tag("https://secret.example/vocab/private-jazz", { name: "Jazz" })], "https://secret.example", true);
+  const { affinities } = resolveFederatedCategoryAffinity(input, { index });
+  const [candidate] = buildFederatedCategoryTopicCandidates(affinities, CANDIDATE_OPTIONS) as [RecommendationCandidate];
+  const explanation = createRecommendationStructuredExplanation({
+    generated: { candidate, match: {
+      canonicalInterestIds: [], tags: ["jazz"], entityIds: [],
+      matchedProfileTargets: [{ kind: "hashtag", key: "jazz", weight: 0.5 }],
+      profileAffinityWeight: 0.5, languageCompatibility: "unknown", matchedLanguages: []
+    } },
+    eligibility: { candidate, eligible: true },
+    components: { deterministic: 0.5, entity: 0, graph: 0, embedding: 0, bandit: 0, contextual: 0, session: 0 }
+  });
+  assert.deepEqual(explanation.reasonCodes, ["matched_hashtag"]);
+  assert.deepEqual(explanation.sources, [{ kind: "public_object_category", trustBoundary: "remote_provider" }]);
+  assert.equal(explanation.verification.state, "source_asserted");
+  assert.equal(JSON.stringify(explanation).includes("secret.example"), false);
+});
+
+test("no network, and nothing from a profile, signal or consent record goes in or comes out", () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (() => { throw new Error("network access is not allowed here"); }) as typeof fetch;
+  try {
+    const result = resolveFederatedCategoryAffinity(claims(FEP.lautiEvent.tag, "https://lauti.example"), { index });
+    assert.deepEqual(Object.keys(result).sort(), ["affinities", "truncated"]);
+    for (const affinity of result.affinities) {
+      assert.deepEqual(Object.keys(affinity).sort(), ["canonicalInterestIds", "categoryIri", "displayName", "entityIds", "publishers", "tags"]);
+    }
+    buildFederatedCategoryTopicCandidates(result.affinities, CANDIDATE_OPTIONS);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("bounds: unusable claims fill the claim limit, so a usable one past it is not read", () => {
+  const filler = Array.from({ length: LIMITS.maxClaims }, (_, i) =>
+    claims([tag(`https://flood.example/a/${String(i).padStart(5, "0")}`, { name: "12345" })], "https://flood.example")[0]!);
+  const late = claims([tag("https://flood.example/z/jazz", { name: "Jazz" })], "https://flood.example")[0]!;
+  const result = resolveFederatedCategoryAffinity([late, ...filler], { index });
+  assert.deepEqual(result.affinities, []);
+  assert.equal(result.truncated, true);
+  const withRoom = resolveFederatedCategoryAffinity([late, ...filler.slice(1)], { index });
+  assert.deepEqual(withRoom.affinities.map((entry) => entry.tags), [["jazz"]]);
+  assert.equal(withRoom.truncated, false);
+});
+
+test("bounds: label tokens from several publishers of one category are capped too", () => {
+  const labels = (offset: number) => Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`l${String.fromCharCode(97 + i)}`, `word${offset + i}`]));
+  const input = [
+    ...claims([{ type: "Category", id: "https://w.example/c/1", nameMap: labels(0) }], "https://one.example"),
+    ...claims([{ type: "Category", id: "https://w.example/c/1", nameMap: labels(8) }], "https://two.example")
+  ];
+  const [affinity] = resolveFederatedCategoryAffinity(input, { index }).affinities;
+  assert.equal(affinity!.tags.length, LIMITS.maxTagsPerCategory);
+  assert.deepEqual(affinity!.tags, ["word0", "word1", "word10", "word11", "word12", "word13", "word14", "word15"]);
+});
+
+test("bounds: catalog matches past the match limit are cut and the result says so", () => {
+  const ids = Array.from({ length: 70 }, (_, i) => `Q${900_000 + i}`);
+  const big: RecommendationCatalog = {
+    ...base,
+    topics: base.topics.map((topic, position) => position === 0
+      ? { ...topic, entityRefs: ids.map((id) => ({ source: "wikidata" as const, id })) }
+      : topic)
+  };
+  const store = createFederatedCategoryTrustStore({
+    mappings: ids.map((id) => ({ subject: "https://m.example/c/everything", predicate: "exactMatch" as const, object: `https://www.wikidata.org/entity/${id}` }))
+  });
+  const result = resolveFederatedCategoryAffinity(claims([tag("https://m.example/c/everything")], "https://m.example"), { index: createRecommendationCatalogIndex(big), store });
+  assert.equal(result.truncated, true);
+  assert.equal(result.affinities[0]!.entityIds.length, 64);
+});
+
+test("one publisher with an authenticated and an unauthenticated claim counts as authenticated", () => {
+  const input = [
+    ...claims([tag("https://a.example/c/jazz", { name: "Jazz fusion" })], "https://a.example", true),
+    ...claims([tag("https://a.example/c/jazz", { name: "Jazz" })], "https://a.example", false)
+  ];
+  for (const ordered of [input, [...input].reverse()]) {
+    assert.deepEqual(resolveFederatedCategoryAffinity(ordered, { index }).affinities[0]!.publishers, [{ origin: "https://a.example", authenticated: true }]);
+  }
+});
+
+test("candidates do not depend on the order of the affinities, and a repeated affinity is refused", () => {
+  const { affinities } = resolveFederatedCategoryAffinity(claims(FEP.lautiEvent.tag, "https://lauti.example"), { index });
+  assert.equal(affinities.length, 2);
+  const forward = buildFederatedCategoryTopicCandidates(affinities, CANDIDATE_OPTIONS);
+  assert.deepEqual(buildFederatedCategoryTopicCandidates([...affinities].reverse(), CANDIDATE_OPTIONS), forward);
+  assert.throws(() => buildFederatedCategoryTopicCandidates([affinities[0]!, affinities[0]!], CANDIDATE_OPTIONS), /Duplicate/u);
+});
