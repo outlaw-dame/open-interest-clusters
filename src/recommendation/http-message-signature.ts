@@ -608,8 +608,9 @@ function normalizePolicy(policy: RecommendationHttpSignaturePolicy): NormalizedP
       return refuse("invalid_input");
     }
   }
-  const cryptoTimeoutMs = policy.cryptoTimeoutMs ?? DEFAULT_CRYPTO_TIMEOUT_MS;
-  if (!Number.isSafeInteger(cryptoTimeoutMs) || cryptoTimeoutMs < 1 || cryptoTimeoutMs > MAX_CRYPTO_TIMEOUT_MS) refuse("invalid_input");
+  const requestedTimeoutMs: unknown = policy.cryptoTimeoutMs;
+  const cryptoTimeoutMs = requestedTimeoutMs === undefined ? DEFAULT_CRYPTO_TIMEOUT_MS : requestedTimeoutMs;
+  if (typeof cryptoTimeoutMs !== "number" || !Number.isSafeInteger(cryptoTimeoutMs) || cryptoTimeoutMs < 1 || cryptoTimeoutMs > MAX_CRYPTO_TIMEOUT_MS) refuse("invalid_input");
   const resolveKey = policy.resolveKey;
   return {
     nowMs: Date.parse(nowIso), nowIso, standards, required, algorithms: new Set(algorithms),

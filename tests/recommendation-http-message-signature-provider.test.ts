@@ -482,6 +482,26 @@ test("the default limit is 10 seconds, and it is the policy's to change", async 
   mock.timers.reset();
 });
 
+test("cryptoTimeoutMs: null is refused, and only a missing value means the default", async () => {
+  const refused = await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(nodeProvider, ED, { cryptoTimeoutMs: null as never }));
+  assert.equal(reason(refused), "invalid_input");
+  assert.equal((await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(nodeProvider, ED, { cryptoTimeoutMs: undefined as never }))).verified, true);
+  assert.equal((await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(nodeProvider, ED))).verified, true);
+});
+
+test("cryptoTimeoutMs is read once, before the first await, even from a getter that answers differently later", async () => {
+  let reads = 0;
+  const mine = policy(broken({ verifySignature: never }), ED);
+  Object.defineProperty(mine, "cryptoTimeoutMs", { enumerable: true, get: () => { reads += 1; return reads === 1 ? 40 : 60_000; } });
+  const started = Date.now();
+  const pending = verifyRecommendationHttpMessageSignature(request("sig-b26"), mine);
+  assert.equal(reads, 1, "read synchronously, before the call yields");
+  assert.equal(reason(await pending), "provider_timeout");
+  // A second, live read would have given 60 seconds.
+  assert.ok(Date.now() - started < 5_000);
+  assert.equal(reads, 1);
+});
+
 test("cryptoTimeoutMs must be a whole number of milliseconds from 1 to 60,000", async () => {
   assert.equal(MAX_CRYPTO_TIMEOUT_MS, 60_000);
   for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 60_001, "10", {}]) {

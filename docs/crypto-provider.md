@@ -100,7 +100,7 @@ const withK1: CryptoProvider = {
 
 ### A provider that never answers
 
-The HTTP verifier puts a time limit on every call it makes to the provider: each hash, the key import and the signature check. The limit is 10,000 ms unless `policy.cryptoTimeoutMs` says otherwise (a whole number from 1 to 60,000; anything else is refused as `invalid_input`). A call that is not done in time ends the verification with the fixed reason `provider_timeout`.
+The HTTP verifier puts a time limit on every call it makes to the provider: each hash, the key import and the signature check. The limit is 10,000 ms unless `policy.cryptoTimeoutMs` says otherwise (a whole number from 1 to 60,000; anything else, `null` included, is refused as `invalid_input`, and only a missing or `undefined` value means the default). A call that is not done in time ends the verification with the fixed reason `provider_timeout`.
 
 - The timer is cleared as soon as a call settles, whether it succeeds or fails, so nothing is left running.
 - A late answer, or a late error, is dropped. It cannot turn a `provider_timeout` into a pass, and it cannot reach an unhandled rejection handler.
