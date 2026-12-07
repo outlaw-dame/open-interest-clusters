@@ -1201,7 +1201,8 @@
       "body_not_bound",
       "missing_nonce",
       "replayed",
-      "signature_mismatch"
+      "signature_mismatch",
+      "provider_timeout"
     ],
     "RECOMMENDATION_HTTP_SIGNATURE_STANDARDS": [
       "rfc9421",

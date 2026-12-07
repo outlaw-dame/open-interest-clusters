@@ -53,14 +53,15 @@ export interface CryptoProvider {
   isNativeKey?(value: unknown): boolean;
 }
 
-export type CryptoProviderErrorCode = "unsupported" | "invalid_key" | "invalid_input" | "provider_failure" | "unavailable";
+export type CryptoProviderErrorCode = "unsupported" | "invalid_key" | "invalid_input" | "provider_failure" | "unavailable" | "timeout";
 
 const ERROR_MESSAGES: Record<CryptoProviderErrorCode, string> = {
   unsupported: "The crypto provider does not support this operation.",
   invalid_key: "The public key could not be used.",
   invalid_input: "The crypto provider was given invalid input.",
   provider_failure: "The crypto provider failed.",
-  unavailable: "No crypto provider is available on this platform."
+  unavailable: "No crypto provider is available on this platform.",
+  timeout: "The crypto provider did not answer in time."
 };
 
 /** Fixed messages only: neither keys, data nor the underlying platform error text are ever copied in. */
@@ -79,6 +80,7 @@ const MAX_SALT_LENGTH = 1024;
 const MAX_KEY_BYTES = 16_384;
 const MAX_JWK_MEMBERS = 32;
 const MAX_JWK_STRING = 8_192;
+const MAX_JWK_ARRAY = 16;
 const MAX_RANDOM_BYTES = 65_536;
 const MIN_RSA_BITS = 256;
 const MAX_RSA_BITS = 16_384;
@@ -111,6 +113,37 @@ export function normalizeCryptoSignatureAlgorithm(value: unknown): CryptoSignatu
   }
 }
 
+/**
+ * The DER bytes of a PEM that is exactly one `PUBLIC KEY` block: nothing before it but blanks, nothing
+ * after it but blanks, only base64 inside. A second block, a private key or trailing text is refused, so
+ * every provider reads the same text as the same key (OpenSSL alone would skip what follows the first block).
+ */
+export function decodePublicKeyPem(pem: string): Uint8Array {
+  const match = /^\s*-----BEGIN PUBLIC KEY-----([A-Za-z0-9+/=\s]+)-----END PUBLIC KEY-----\s*$/u.exec(pem);
+  if (match === null) throw new CryptoProviderError("invalid_key");
+  const body = (match[1] as string).replace(/\s+/gu, "");
+  if (body.length === 0 || body.length % 4 !== 0) throw new CryptoProviderError("invalid_key");
+  try {
+    return Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+  } catch {
+    throw new CryptoProviderError("invalid_key");
+  }
+}
+
+/** A short array of short strings, copied as it is read. Holes and anything else are refused: `every` would skip a hole, an index loop does not. */
+function copyStringList(list: readonly unknown[]): string[] {
+  // Read once: a Proxy can answer a different length on every read.
+  const length = list.length;
+  if (length > MAX_JWK_ARRAY) throw new CryptoProviderError("invalid_key");
+  const out: string[] = [];
+  for (let index = 0; index < length; index += 1) {
+    const item = list[index];
+    if (typeof item !== "string" || item.length > MAX_JWK_STRING) throw new CryptoProviderError("invalid_key");
+    out.push(item);
+  }
+  return out;
+}
+
 /** Copies and checks a key input. Throws `invalid_key` for anything that is not plainly a public key. */
 export function snapshotCryptoPublicKeyInput(input: unknown): CryptoPublicKeyInput {
   if (input === null || typeof input !== "object") throw new CryptoProviderError("invalid_key");
@@ -136,8 +169,8 @@ export function snapshotCryptoPublicKeyInput(input: unknown): CryptoPublicKeyInp
           copy[name] = member;
         } else if (typeof member === "boolean" || (typeof member === "number" && Number.isFinite(member))) {
           copy[name] = member;
-        } else if (Array.isArray(member) && member.length <= 16 && member.every((x) => typeof x === "string" && x.length <= MAX_JWK_STRING)) {
-          copy[name] = [...(member as string[])];
+        } else if (Array.isArray(member)) {
+          copy[name] = copyStringList(member);
         } else {
           throw new CryptoProviderError("invalid_key");
         }
@@ -291,4 +324,57 @@ function safeNative(native: (value: unknown) => boolean, value: unknown): boolea
   } catch {
     return false;
   }
+}
+
+/** How long one provider call may take before it is given up on, unless the caller says otherwise. Hashing and verifying take milliseconds; this leaves room for a provider that crosses a process or the network. */
+export const DEFAULT_CRYPTO_TIMEOUT_MS = 10_000;
+/** The longest a caller may ask for. */
+export const MAX_CRYPTO_TIMEOUT_MS = 60_000;
+
+/**
+ * Runs one provider call and gives up on it after `timeoutMs`. A call that never settles, or settles
+ * late, cannot move the caller on: the result of a late call is dropped, and so is its error. The timer
+ * is cleared as soon as the call settles, so nothing is left running.
+ */
+function settleWithin<T>(run: () => CryptoMaybePromise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let finished = false;
+    const timer = setTimeout(() => {
+      finished = true;
+      reject(new CryptoProviderError("timeout"));
+    }, timeoutMs);
+    const settle = (action: () => void): void => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      action();
+    };
+    try {
+      Promise.resolve(run()).then((value) => settle(() => resolve(value)), (error: unknown) => settle(() => reject(error)));
+    } catch (error) {
+      settle(() => reject(error));
+    }
+  });
+}
+
+/**
+ * Wraps a provider (pass one that `guardCryptoProvider` returned) so that `digest`, `importPublicKey` and
+ * `verifySignature` reject with `CryptoProviderError("timeout")` when they take longer than `timeoutMs`.
+ * It cannot stop the work, because a provider gives no way to cancel it. It only stops waiting, and
+ * whatever the provider returns afterwards is thrown away. A provider that loops forever without ever
+ * yielding cannot be interrupted from JavaScript, and no timeout helps with that.
+ */
+export function withCryptoTimeout(provider: CryptoProvider, timeoutMs: number): CryptoProvider {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_CRYPTO_TIMEOUT_MS) throw new CryptoProviderError("invalid_input");
+  const bounded: CryptoProvider = {
+    id: provider.id,
+    supportsSignature: (algorithm) => provider.supportsSignature(algorithm),
+    digest: (algorithm, data) => settleWithin(() => provider.digest(algorithm, data), timeoutMs),
+    importPublicKey: (input) => settleWithin(() => provider.importPublicKey(input), timeoutMs),
+    verifySignature: (algorithm, key, data, signature) => settleWithin(() => provider.verifySignature(algorithm, key, data, signature), timeoutMs),
+    randomBytes: (length) => provider.randomBytes(length),
+    timingSafeEqual: (a, b) => provider.timingSafeEqual(a, b),
+    ...(provider.isNativeKey === undefined ? {} : { isNativeKey: (value: unknown) => (provider.isNativeKey as (value: unknown) => boolean)(value) })
+  };
+  return Object.freeze(bounded);
 }

@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 import {
   CryptoProviderError,
   guardCryptoProvider,
+  snapshotCryptoPublicKeyInput,
+  withCryptoTimeout,
   type CryptoProvider,
   type CryptoPublicKey,
   type CryptoSignatureAlgorithm
@@ -110,6 +112,8 @@ function inputFor(vector: Vector, form: "jwk" | "spki" | "pem") {
 // Provider methods may return a PromiseLike, which assert.rejects does not take directly.
 const rejects = (block: unknown, ...rest: [unknown?, string?]): Promise<void> => (assert.rejects as (b: Promise<unknown>, ...r: unknown[]) => Promise<void>)(Promise.resolve(block), ...rest);
 
+const invalidKey = (error: unknown): boolean => error instanceof CryptoProviderError && error.code === "invalid_key";
+
 const flip = (bytes: Uint8Array): Uint8Array => { const copy = bytes.slice(); copy[copy.length - 1] = (copy[copy.length - 1] as number) ^ 1; return copy; };
 
 // --- hashing ------------------------------------------------------------------------------------
@@ -183,7 +187,7 @@ test("a hash that the signature was not made with does not verify", async () => 
 
 // --- secp256k1: Node only ------------------------------------------------------------------------
 
-test("secp256k1 verifies on the Node provider and is refused, not guessed at, by Web Crypto", async () => {
+test("secp256k1 verifies on the Node provider and is described but never verified by Web Crypto", async () => {
   const vector = SIGNED_LABELS.secp256k1[0];
   assert.ok(vector);
   const jwk = importAtprotoMultikey(KEYS.secp256k1).key.export({ format: "jwk" }) as Record<string, string>;
@@ -198,8 +202,11 @@ test("secp256k1 verifies on the Node provider and is refused, not guessed at, by
   assert.equal(await nodeProvider.verifySignature(K1, key, data, flip(signature)), false);
 
   assert.equal(webProvider.supportsSignature(K1), false);
-  await rejects(webProvider.importPublicKey({ format: "jwk", jwk }), (error: unknown) => error instanceof CryptoProviderError && error.code === "unsupported");
-  // Even a key description borrowed from the Node provider cannot be used to get a verdict out of Web Crypto.
+  // Web Crypto reads the key type like the Node provider does (so the verifier reports the same reason for it),
+  // but it has no way to verify with this curve: not with its own key, and not with one borrowed from Node.
+  const webKey = await webProvider.importPublicKey({ format: "jwk", jwk });
+  assert.deepEqual({ ...webKey }, { type: "ec", curve: "secp256k1" });
+  assert.equal(await webProvider.verifySignature(K1, webKey, data, signature), false);
   assert.equal(await webProvider.verifySignature(K1, key, data, signature), false);
 });
 
@@ -251,6 +258,78 @@ test("private keys, malformed keys and look-alikes are refused by every provider
   }
 });
 
+test("a PEM is one PUBLIC KEY block and nothing else, the same on every provider", async () => {
+  const ed = generateKeyPairSync("ed25519");
+  const other = generateKeyPairSync("ed25519");
+  const publicPem = ed.publicKey.export({ format: "pem", type: "spki" }) as string;
+  const otherPem = other.publicKey.export({ format: "pem", type: "spki" }) as string;
+  const privatePem = other.privateKey.export({ format: "pem", type: "pkcs8" }) as string;
+  const message = enc.encode("pem");
+  const signature = Uint8Array.from(sign(null, message, ed.privateKey));
+
+  // Blanks around the block and Windows line endings are fine.
+  const tolerated = [publicPem, `\n  ${publicPem}\n\n`, publicPem.replace(/\n/gu, "\r\n")];
+  for (const [name, provider] of PROVIDERS) {
+    for (const [index, pem] of tolerated.entries()) {
+      const key = await provider.importPublicKey({ format: "pem", pem });
+      assert.equal(await provider.verifySignature(ED25519, key, message, signature), true, `${name} ${index}`);
+    }
+  }
+
+  const refused: Array<[string, string]> = [
+    ["trailing text", `${publicPem}trailing text`],
+    ["a second public block", publicPem + otherPem],
+    ["a private block after it", publicPem + privatePem],
+    ["a private block before it", privatePem + publicPem],
+    ["text before it", `note\n${publicPem}`],
+    ["a comment line after it", `${publicPem}# comment\n`],
+    ["a different label", publicPem.replace(/PUBLIC KEY/gu, "RSA PUBLIC KEY")],
+    ["a missing end line", publicPem.slice(0, publicPem.indexOf("-----END"))],
+    ["a base64 body with a stray character", publicPem.replace("\n", "\n!")],
+    ["a body that is not canonical DER (a byte appended)", `-----BEGIN PUBLIC KEY-----\n${Buffer.from([...(ed.publicKey.export({ format: "der", type: "spki" }) as Buffer), 0]).toString("base64")}\n-----END PUBLIC KEY-----\n`]
+  ];
+  for (const [name, provider] of PROVIDERS) {
+    for (const [label, pem] of refused) {
+      await rejects(provider.importPublicKey({ format: "pem", pem }), invalidKey, `${name}: ${label}`);
+    }
+  }
+});
+
+test("a DER length that is not the shortest form is refused as a PEM and as raw SPKI, the same on every provider", async () => {
+  const keys = [generateKeyPairSync("ed25519").publicKey, generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey];
+  for (const publicKey of keys) {
+    const der = new Uint8Array(publicKey.export({ format: "der", type: "spki" }));
+    assert.ok(der[1] !== undefined && der[1] < 0x80, "the fixture starts with a short-form length");
+    const long = (extra: number[]): Uint8Array => Uint8Array.from([der[0] as number, ...extra, ...der.subarray(1)]);
+    const variants: Array<[string, Uint8Array]> = [
+      ["30 81 xx", long([0x81])],
+      ["30 82 00 xx", Uint8Array.from([der[0] as number, 0x82, 0x00, der[1] as number, ...der.subarray(2)])]
+    ];
+    for (const [name, provider] of PROVIDERS) {
+      const key = await provider.importPublicKey({ format: "spki", der });
+      assert.ok(key, `${name}: the canonical form imports`);
+      for (const [label, bad] of variants) {
+        await rejects(provider.importPublicKey({ format: "spki", der: bad }), invalidKey, `${name} spki ${label}`);
+        const pem = `-----BEGIN PUBLIC KEY-----\n${Buffer.from(bad).toString("base64")}\n-----END PUBLIC KEY-----\n`;
+        await rejects(provider.importPublicKey({ format: "pem", pem }), invalidKey, `${name} pem ${label}`);
+      }
+    }
+  }
+});
+
+test("a JWK array whose length changes on each read is capped by the length read first", () => {
+  let reads = 0;
+  const growing = new Proxy(["AAAA"], {
+    get(target, property, receiver) {
+      if (property === "length") { reads += 1; return reads === 1 ? 1 : 1000; }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const copy = snapshotCryptoPublicKeyInput({ format: "jwk", jwk: { ...edJwk(), x5c: growing } });
+  assert.deepEqual((copy as unknown as { jwk: { x5c: string[] } }).jwk.x5c, ["AAAA"]);
+  assert.equal(reads, 1, "length is read once");
+});
+
 test("a public JWK may carry certificate chains and key operations, as the standard allows", async () => {
   const vector = VECTORS[0] as Vector;
   const jwk = { ...(vector.jwk as Record<string, string>), kid: "k1", use: "sig", key_ops: ["verify"], x5c: ["A".repeat(2000), "B".repeat(2000)], ext: true };
@@ -268,6 +347,93 @@ test("a public JWK with numeric members such as exp and iat still imports, and a
     assert.equal(await provider.verifySignature(ED25519, key, vector.data, vector.signature), true, name);
     for (const bad of [Number.NaN, Number.POSITIVE_INFINITY]) {
       await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...jwk, exp: bad } }), (error: unknown) => error instanceof CryptoProviderError, `${name} ${bad}`);
+    }
+  }
+});
+
+// --- the limits on a public JWK ---------------------------------------------------------------------
+// 32 members, 16 entries in an array, 8,192 characters in a string. Each is checked on both sides of the
+// line, on every provider, so loosening or dropping one fails here.
+
+const edJwk = (): Record<string, unknown> => ({ ...(VECTORS[0] as Vector).jwk });
+
+test("a public JWK may have 32 members and no more", async () => {
+  const withMembers = (count: number): Record<string, unknown> => {
+    const jwk = edJwk();
+    for (let index = 0; Object.keys(jwk).length < count; index += 1) jwk[`m${index}`] = "v";
+    return jwk;
+  };
+  assert.equal(Object.keys(withMembers(32)).length, 32);
+  for (const [name, provider] of PROVIDERS) {
+    const vector = VECTORS[0] as Vector;
+    const key = await provider.importPublicKey({ format: "jwk", jwk: withMembers(32) });
+    assert.equal(await provider.verifySignature(ED25519, key, vector.data, vector.signature), true, name);
+    await rejects(provider.importPublicKey({ format: "jwk", jwk: withMembers(33) }), invalidKey, name);
+  }
+});
+
+test("a JWK array may hold 16 strings and not 17", async () => {
+  for (const [name, provider] of PROVIDERS) {
+    await provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), x5c: Array.from({ length: 16 }, () => "AAAA") } });
+    await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), x5c: Array.from({ length: 17 }, () => "AAAA") } }), invalidKey, name);
+    await provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), key_ops: [] } });
+  }
+});
+
+test("a JWK string may be 8,192 characters and not 8,193", async () => {
+  for (const [name, provider] of PROVIDERS) {
+    await provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), kid: "k".repeat(8192) } });
+    await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), kid: "k".repeat(8193) } }), invalidKey, name);
+    // The same limit applies to each entry of an array.
+    await provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), x5c: ["k".repeat(8192)] } });
+    await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), x5c: ["k".repeat(8193)] } }), invalidKey, name);
+  }
+});
+
+test("a JWK member that is an object, null, undefined, a nested array or an array of non-strings is refused; a number or boolean is not", async () => {
+  const refused: Array<[string, unknown]> = [
+    ["object", { nested: "x" }], ["null", null], ["undefined", undefined], ["function", () => "x"], ["bigint", 1n], ["symbol", Symbol("x")],
+    ["nested array", [["a"]]], ["array of numbers", [1, 2]], ["array of objects", [{ a: 1 }]], ["array with undefined", ["a", undefined]]
+  ];
+  for (const [name, provider] of PROVIDERS) {
+    for (const [label, member] of refused) {
+      await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), extra: member } }), invalidKey, `${name} ${label}`);
+    }
+    await provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), extra: 12.5, flag: false, ext: true } });
+  }
+});
+
+test("a JWK array with holes is refused, though `every` would skip them", async () => {
+  const holey: Array<[string, unknown[]]> = [["all holes", new Array(3)], ["one hole", ["AAAA", , "AAAA"]], ["trailing hole", ["AAAA", "AAAA", ,]]];
+  for (const [name, provider] of PROVIDERS) {
+    for (const [label, list] of holey) {
+      await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), x5c: list } }), invalidKey, `${name} ${label}`);
+    }
+  }
+});
+
+test("a multi-prime JWK (`oth`) is refused as private, with or without the other private members", async () => {
+  for (const [name, provider] of PROVIDERS) {
+    await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), oth: [{ r: "AAAA", d: "AAAA", t: "AAAA" }] } }), invalidKey, name);
+    await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), oth: [] } }), invalidKey, name);
+  }
+});
+
+test("real public keys of every kind stay inside the JWK limits: RSA 4096, EC P-256 and P-384, OKP, with key_ops, ext, a certificate chain", async () => {
+  const rsa = generateKeyPairSync("rsa", { modulusLength: 4096 });
+  const rsaJwk = rsa.publicKey.export({ format: "jwk" }) as Record<string, string>;
+  assert.equal((rsaJwk.n as string).length, 683);
+  const message = enc.encode("limits");
+  const rsaSignature = Uint8Array.from(sign("sha256", message, rsa.privateKey));
+  const chain = Array.from({ length: 4 }, (_, index) => Buffer.from(`certificate ${index} `.repeat(300)).toString("base64"));
+  const extras = { kid: "k1", use: "sig", key_ops: ["verify"], ext: true, x5c: chain, x5t: "AAAA", "x5t#S256": "AAAA", x5u: "https://example.test/cert.pem", exp: 1_900_000_000 };
+  for (const [name, provider] of PROVIDERS) {
+    const key = await provider.importPublicKey({ format: "jwk", jwk: { ...rsaJwk, ...extras } });
+    assert.deepEqual({ ...key }, { type: "rsa", modulusBits: 4096 }, name);
+    assert.equal(await provider.verifySignature(RSA_V15, key, message, rsaSignature), true, name);
+    for (const vector of [VECTORS[0], VECTORS[3], VECTORS[4]] as Vector[]) {
+      const imported = await provider.importPublicKey({ format: "jwk", jwk: { ...vector.jwk, ...extras } });
+      assert.equal(await provider.verifySignature(vector.algorithm, imported, vector.data, vector.signature), true, `${name} ${vector.name}`);
     }
   }
 });
@@ -499,4 +665,43 @@ test("SHA-256 from the provider and from node:crypto agree on random inputs", as
     const expected = createHash("sha256").update(data).digest("hex");
     for (const [name, provider] of PROVIDERS) assert.equal(toHex(await provider.digest("sha-256", data)), expected, name);
   }
+});
+
+// --- withCryptoTimeout -----------------------------------------------------------------------------------
+
+test("withCryptoTimeout passes answers and errors through unchanged and keeps the other methods", async () => {
+  const vector = VECTORS[0] as Vector;
+  for (const [name, provider] of PROVIDERS) {
+    const bounded = withCryptoTimeout(provider, 5_000);
+    assert.equal(bounded.id, provider.id);
+    const key = await bounded.importPublicKey(inputFor(vector, "jwk") as never);
+    assert.equal(await bounded.verifySignature(ED25519, key, vector.data, vector.signature), true, name);
+    assert.equal(await bounded.verifySignature(ED25519, key, vector.data, flip(vector.signature)), false, name);
+    assert.equal(toHex(await bounded.digest("sha-256", enc.encode("abc"))), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", name);
+    // The provider's own refusal is not turned into a timeout.
+    await rejects(bounded.importPublicKey({ format: "jwk", jwk: { kty: "oct", k: "AAAA" } }), invalidKey, name);
+    assert.equal(bounded.supportsSignature(ED25519), true);
+    assert.equal(bounded.randomBytes(8).length, 8);
+    assert.equal(bounded.timingSafeEqual(Uint8Array.of(1, 2), Uint8Array.of(1, 2)), true);
+    assert.equal(bounded.timingSafeEqual(Uint8Array.of(1, 2), Uint8Array.of(1, 3)), false);
+    assert.equal(typeof bounded.isNativeKey, typeof provider.isNativeKey);
+  }
+});
+
+test("withCryptoTimeout turns a call that never settles, or throws at once, into a rejection, and only a timeout is a timeout", async (t) => {
+  const hangs = withCryptoTimeout({ ...nodeProvider, digest: () => new Promise<never>(() => {}) }, 25);
+  await rejects(hangs.digest("sha-256", new Uint8Array(1)), (error: unknown) => error instanceof CryptoProviderError && error.code === "timeout" && error.message === "The crypto provider did not answer in time.");
+  // An unguarded provider may throw synchronously, which must come out as a rejection of the same kind as any other failure.
+  const throws = withCryptoTimeout({ ...nodeProvider, digest: () => { throw new RangeError("sync"); } }, 5_000);
+  const cleared = t.mock.method(globalThis, "clearTimeout");
+  await rejects(throws.digest("sha-256", new Uint8Array(1)), RangeError);
+  assert.equal(cleared.mock.callCount(), 1, "the timer of a call that threw is cleared");
+});
+
+test("withCryptoTimeout refuses a limit that is not a whole number of milliseconds from 1 to 60,000", () => {
+  for (const bad of [0, -5, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 60_001, "5" as unknown as number]) {
+    assert.throws(() => withCryptoTimeout(nodeProvider, bad), (error: unknown) => error instanceof CryptoProviderError && error.code === "invalid_input", String(bad));
+  }
+  assert.doesNotThrow(() => withCryptoTimeout(nodeProvider, 1));
+  assert.doesNotThrow(() => withCryptoTimeout(nodeProvider, 60_000));
 });
