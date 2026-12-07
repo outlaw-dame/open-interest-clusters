@@ -62,9 +62,17 @@ export interface RecommendationFederatedCategoryClaim {
 }
 
 export interface RecommendationFederatedCategoryNormalizeOptions {
-  /** Origin of the object that carried the tag, taken from the object's own `id`. */
+  /**
+   * Origin the object was actually obtained from (the authenticated fetch or delivery origin).
+   * Do not copy it from the object's own `id` or `attributedTo`, because the object chooses those
+   * itself and a hostile one can name any origin, including a trusted one.
+   */
   publisherOrigin: string;
-  /** Set only when the caller has authenticated `publisherOrigin`. Defaults to false. */
+  /**
+   * Set only when the caller has authenticated `publisherOrigin` by its own means (for example a
+   * verified HTTP signature or a direct HTTPS fetch of that origin). Defaults to false. Never set it
+   * from something the classified object says about itself.
+   */
   publisherOriginAuthenticated?: boolean;
 }
 
@@ -87,7 +95,12 @@ const FORBIDDEN_IRI_CHARACTERS = /[\s\\<>"{}|^`]/u;
 const claimBrand = new WeakSet<object>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+  try {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  } catch {
+    // Array.isArray throws on a revoked Proxy. Treat that as "not something we can read".
+    return false;
+  }
 }
 
 function isWikidataEntityUrl(url: URL): boolean {
@@ -325,6 +338,22 @@ export function normalizeActivityPubCategoryTags(
   options: RecommendationFederatedCategoryNormalizeOptions
 ): RecommendationFederatedCategoryBatchResult {
   const publisher = publisherOriginOf(options);
+  try {
+    return readCategoryTags(tag, publisher);
+  } catch {
+    // A hostile Proxy or getter in `tag` can throw anywhere. One fixed reason, no caller text.
+    return Object.freeze({
+      claims: Object.freeze([]),
+      refused: Object.freeze([Object.freeze({ reason: "unreadable" as const, count: 1 })]),
+      ignoredCount: 0
+    });
+  }
+}
+
+function readCategoryTags(
+  tag: unknown,
+  publisher: { origin: string; authenticated: boolean }
+): RecommendationFederatedCategoryBatchResult {
   const refused = new Map<RecommendationFederatedCategoryRefusalReason, number>();
   const refuse = (reason: RecommendationFederatedCategoryRefusalReason): void => {
     refused.set(reason, (refused.get(reason) ?? 0) + 1);

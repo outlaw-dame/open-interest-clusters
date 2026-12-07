@@ -208,3 +208,48 @@ test("the result holds only matches and a flag: no profile, signal or viewer dat
   const result = resolveFederatedCategoryClaimsToCatalog(claims([FEP.lautiEvent.tag[1]], "https://lauti.example"), index);
   assert.deepEqual(Object.keys(result).sort(), ["matches", "truncated"]);
 });
+
+test("claim order never decides the reported route when two publishers share a category IRI", () => {
+  const tag = { type: "Category", id: "https://instance.example/vocab/music", name: "Music", exactMatch: "https://www.wikidata.org/entity/Q638" };
+  const trusted = claims([tag], "https://instance.example", true);
+  const untrusted = claims([tag], "https://other.example", false);
+  const store = createFederatedCategoryTrustStore({
+    trustedVocabularyOrigins: ["https://instance.example"],
+    mappings: [{ subject: tag.id, predicate: "exactMatch", object: "https://www.wikidata.org/entity/Q638" }]
+  });
+  const forward = resolveFederatedCategoryClaimsToCatalog([...trusted, ...untrusted], index, { store });
+  const backward = resolveFederatedCategoryClaimsToCatalog([...untrusted, ...trusted], index, { store });
+  assert.deepEqual(backward, forward);
+  assert.deepEqual(forward.matches.map((match) => match.via), ["trusted_exact_match"]);
+  // Only the untrusted claim: the operator's table is the one thing that connects it.
+  assert.deepEqual(resolveFederatedCategoryClaimsToCatalog(untrusted, index, { store }).matches.map((match) => match.via), ["mapping_exact_match"]);
+});
+
+test("the caller's claim array keeps its order (no in-place sort)", () => {
+  const input = claims([FEP.lautiEvent.tag[0], FEP.lautiEvent.tag[1]], "https://lauti.example");
+  const store = createFederatedCategoryTrustStore({ mappings: [
+    { subject: input[0]!.categoryIri, predicate: "exactMatch", object: "https://www.wikidata.org/entity/Q638" },
+    { subject: input[1]!.categoryIri, predicate: "exactMatch", object: "https://www.wikidata.org/entity/Q8341" }
+  ] });
+  const reversed = [...input].reverse();
+  const before = [...reversed];
+  const result = resolveFederatedCategoryClaimsToCatalog(reversed, index, { store });
+  assert.equal(result.matches.length, 2);
+  assert.deepEqual(reversed, before);
+  assert.deepEqual(reversed.map((claim) => claim.categoryIri), before.map((claim) => claim.categoryIri));
+});
+
+test("two publishers sharing an IRI: an entity one reaches as same and the other as broader is reported as same, in any order", () => {
+  const tag = { type: "Category", id: "https://instance.example/vocab/music", name: "Music", exactMatch: "https://www.wikidata.org/entity/Q638" };
+  const trusted = claims([tag], "https://instance.example", true);
+  const untrusted = claims([tag], "https://other.example", false);
+  const store = createFederatedCategoryTrustStore({
+    trustedVocabularyOrigins: ["https://instance.example"],
+    mappings: [{ subject: tag.id, predicate: "broader", object: "https://www.wikidata.org/entity/Q638" }]
+  });
+  const options = { store, maxBroaderDepth: 1 };
+  assert.deepEqual(resolveFederatedCategoryClaimsToCatalog(untrusted, index, options).matches.map((match) => match.relation), ["broader"]);
+  for (const input of [[...trusted, ...untrusted], [...untrusted, ...trusted]]) {
+    assert.deepEqual(resolveFederatedCategoryClaimsToCatalog(input, index, options).matches.map((match) => match.relation), ["same"]);
+  }
+});

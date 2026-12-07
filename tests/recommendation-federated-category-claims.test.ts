@@ -113,7 +113,7 @@ test("IRI rules: hostile forms are refused", () => {
     "https://user:pw@instance.example/x", "https://user@instance.example/x", "https://instance.example:8443/x",
     "https://instance.example/x#frag", "https://instance.example/x#", "https://instance.example/x?",
     "https://127.0.0.1/x", "https://2130706433/x", "https://0x7f.1/x", "https://[::1]/x", "https://localhost/x", "https://printer.local/x", "https://intranet/x", "https://a.example./x",
-    "https://instance.example/a b", "https://instance.example/a\nb", "https://instance.example/\u202ex", "https://instance.example/\u200bx", "https://instance.example\\@evil.example/x",
+    "https://instance.example/a b", "https://instance.example/a\nb", "https://instance.example/\u0001x", "https://instance.example/\u007fx", "https://instance.example/\u0085x", "https://instance.example/\u202ex", "https://instance.example/\u200bx", "https://instance.example\\@evil.example/x",
     "https://www.wikidata.org/entity/Q638?x=1", "https://www.wikidata.org/entity/Q638#x", "https://www.wikidata.org/entity/Q01", "https://www.wikidata.org/entity/Q638/extra", "https://www.wikidata.org/",
     `https://instance.example/${"a".repeat(LIMITS.maxIriLength)}`,
     "", " https://instance.example/x", 5, null, {}, ["https://instance.example/x"]
@@ -175,7 +175,9 @@ test("nameMap: language keys must be BCP 47, entries are capped, and bad keys ar
   assert.ok(good.ok);
   assert.deepEqual(good.claim.labels.map((label) => label.language), ["en", "pt-BR", "zh-Hant-TW"]);
 
-  for (const key of ["", "en_US", "e n", "x".repeat(40), "en-\u202e", "*", "en--US", "-en", "\u0000"]) {
+  // A well-formed tag that is simply too long (43 characters) is refused by the length cap, not by BCP 47.
+  assert.equal(Intl.getCanonicalLocales("de-DE-u-ca-gregory-nu-latn-hc-h23-ks-level1").length, 1);
+  for (const key of ["", "en_US", "e n", "x".repeat(40), "de-DE-u-ca-gregory-nu-latn-hc-h23-ks-level1", "en-\u202e", "*", "en--US", "-en", "\u0000"]) {
     assert.deepEqual(normalizeActivityPubCategoryTag(category({ name: undefined, nameMap: { [key]: "x" } }), opts), { ok: false, reason: "missing_label" }, JSON.stringify(key));
   }
   const onlyBad = JSON.parse(`{"__proto__":"x","":"y","en_US":"z","a b":"w"}`);
@@ -292,4 +294,19 @@ test("no source in this module reaches the network", () => {
     normalizeActivityPubCategoryTags(FEP.lautiEvent.tag, opts);
     normalizeActivityPubCategoryTag(FEP.videoApplicationCategory, opts);
   });
+});
+
+test("a hostile Proxy or getter in `tag` ends in one fixed refusal and never throws", () => {
+  const { proxy, revoke } = Proxy.revocable([], {});
+  revoke();
+  const throwing = new Proxy([{ type: "Category" }], { get() { throw new Error("boom"); }, ownKeys() { throw new Error("boom"); } });
+  for (const hostile of [proxy, throwing]) {
+    const result = normalizeActivityPubCategoryTags(hostile, opts);
+    assert.deepEqual(result.claims, []);
+    assert.deepEqual(result.refused, [{ reason: "unreadable", count: 1 }]);
+  }
+  // A revoked proxy as a single entry is skipped like any non-object.
+  const entry = Proxy.revocable({}, {});
+  entry.revoke();
+  assert.deepEqual(normalizeActivityPubCategoryTags([entry.proxy, category()], opts).claims.length, 1);
 });

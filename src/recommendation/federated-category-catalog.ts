@@ -50,6 +50,9 @@ export interface RecommendationFederatedCategoryCatalogResult {
 }
 
 const LIMITS = RECOMMENDATION_FEDERATED_CATEGORY_CATALOG_LIMITS;
+// Two claims can share a category IRI (different publishers). When they reach the same entity by
+// different routes, the most direct route (same before broader, own IRI before a trusted claim, before a table hop) is reported, whatever order the claims arrived in.
+const VIA_ORDER = { none: 0, own_iri: 1, trusted_exact_match: 2, mapping_exact_match: 3 } as const;
 
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -79,8 +82,9 @@ export function resolveFederatedCategoryClaimsToCatalog(
   }
   const maxMatches = boundedMaxMatches(options.maxMatches);
   const relationOptions = options.maxBroaderDepth === undefined ? {} : { maxBroaderDepth: options.maxBroaderDepth };
-  // Snapshot before doing any work, so a caller changing the array later changes nothing.
-  const ordered = [...claims].sort((left, right) => compareText(left?.categoryIri ?? "", right?.categoryIri ?? ""));
+  // Snapshot before doing any work, so a caller changing the array later changes nothing. The
+  // candidates are sorted below, so the order of the claims does not matter and is not sorted here.
+  const ordered = [...claims];
 
   const candidates: Array<{
     categoryIri: string;
@@ -106,9 +110,10 @@ export function resolveFederatedCategoryClaimsToCatalog(
   const matches: RecommendationFederatedCategoryCatalogMatch[] = [];
   const seen = new Set<string>();
   for (const candidate of candidates.sort((left, right) =>
-    // Within one claim an entity is either "same" or "broader", never both: the relations
-    // resolver does not walk `broader` into IRIs that are already identities.
-    compareText(left.categoryIri, right.categoryIri) || compareText(left.id, right.id)
+    // Within one claim an entity is either "same" or "broader", never both. Two claims that share
+    // an IRI can differ, so "same" is ordered first and wins.
+    compareText(left.categoryIri, right.categoryIri) || compareText(left.id, right.id) ||
+    (left.relation === right.relation ? 0 : left.relation === "same" ? -1 : 1) || VIA_ORDER[left.via ?? "none"] - VIA_ORDER[right.via ?? "none"]
   )) {
     // The same claim passed twice, or two objects tagged with one category IRI, count once.
     const key = `${candidate.categoryIri}\u0000${candidate.id}`;
