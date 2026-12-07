@@ -272,6 +272,94 @@ test("a public JWK with numeric members such as exp and iat still imports, and a
   }
 });
 
+// --- the limits on a public JWK ---------------------------------------------------------------------
+// 32 members, 16 entries in an array, 8,192 characters in a string. Each is checked on both sides of the
+// line, on every provider, so loosening or dropping one fails here.
+
+const edJwk = (): Record<string, unknown> => ({ ...(VECTORS[0] as Vector).jwk });
+const invalidKey = (error: unknown): boolean => error instanceof CryptoProviderError && error.code === "invalid_key";
+
+test("a public JWK may have 32 members and no more", async () => {
+  const withMembers = (count: number): Record<string, unknown> => {
+    const jwk = edJwk();
+    for (let index = 0; Object.keys(jwk).length < count; index += 1) jwk[`m${index}`] = "v";
+    return jwk;
+  };
+  assert.equal(Object.keys(withMembers(32)).length, 32);
+  for (const [name, provider] of PROVIDERS) {
+    const vector = VECTORS[0] as Vector;
+    const key = await provider.importPublicKey({ format: "jwk", jwk: withMembers(32) });
+    assert.equal(await provider.verifySignature(ED25519, key, vector.data, vector.signature), true, name);
+    await rejects(provider.importPublicKey({ format: "jwk", jwk: withMembers(33) }), invalidKey, name);
+  }
+});
+
+test("a JWK array may hold 16 strings and not 17", async () => {
+  for (const [name, provider] of PROVIDERS) {
+    await provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), x5c: Array.from({ length: 16 }, () => "AAAA") } });
+    await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), x5c: Array.from({ length: 17 }, () => "AAAA") } }), invalidKey, name);
+    await provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), key_ops: [] } });
+  }
+});
+
+test("a JWK string may be 8,192 characters and not 8,193", async () => {
+  for (const [name, provider] of PROVIDERS) {
+    await provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), kid: "k".repeat(8192) } });
+    await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), kid: "k".repeat(8193) } }), invalidKey, name);
+    // The same limit applies to each entry of an array.
+    await provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), x5c: ["k".repeat(8192)] } });
+    await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), x5c: ["k".repeat(8193)] } }), invalidKey, name);
+  }
+});
+
+test("a JWK member that is an object, null, undefined, a nested array or an array of non-strings is refused; a number or boolean is not", async () => {
+  const refused: Array<[string, unknown]> = [
+    ["object", { nested: "x" }], ["null", null], ["undefined", undefined], ["function", () => "x"], ["bigint", 1n], ["symbol", Symbol("x")],
+    ["nested array", [["a"]]], ["array of numbers", [1, 2]], ["array of objects", [{ a: 1 }]], ["array with undefined", ["a", undefined]]
+  ];
+  for (const [name, provider] of PROVIDERS) {
+    for (const [label, member] of refused) {
+      await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), extra: member } }), invalidKey, `${name} ${label}`);
+    }
+    await provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), extra: 12.5, flag: false, ext: true } });
+  }
+});
+
+test("a JWK array with holes is refused, though `every` would skip them", async () => {
+  const holey: Array<[string, unknown[]]> = [["all holes", new Array(3)], ["one hole", ["AAAA", , "AAAA"]], ["trailing hole", ["AAAA", "AAAA", ,]]];
+  for (const [name, provider] of PROVIDERS) {
+    for (const [label, list] of holey) {
+      await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), x5c: list } }), invalidKey, `${name} ${label}`);
+    }
+  }
+});
+
+test("a multi-prime JWK (`oth`) is refused as private, with or without the other private members", async () => {
+  for (const [name, provider] of PROVIDERS) {
+    await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), oth: [{ r: "AAAA", d: "AAAA", t: "AAAA" }] } }), invalidKey, name);
+    await rejects(provider.importPublicKey({ format: "jwk", jwk: { ...edJwk(), oth: [] } }), invalidKey, name);
+  }
+});
+
+test("real public keys of every kind stay inside the JWK limits: RSA 4096, EC P-256 and P-384, OKP, with key_ops, ext, a certificate chain", async () => {
+  const rsa = generateKeyPairSync("rsa", { modulusLength: 4096 });
+  const rsaJwk = rsa.publicKey.export({ format: "jwk" }) as Record<string, string>;
+  assert.equal((rsaJwk.n as string).length, 683);
+  const message = enc.encode("limits");
+  const rsaSignature = Uint8Array.from(sign("sha256", message, rsa.privateKey));
+  const chain = Array.from({ length: 4 }, (_, index) => Buffer.from(`certificate ${index} `.repeat(300)).toString("base64"));
+  const extras = { kid: "k1", use: "sig", key_ops: ["verify"], ext: true, x5c: chain, x5t: "AAAA", "x5t#S256": "AAAA", x5u: "https://example.test/cert.pem", exp: 1_900_000_000 };
+  for (const [name, provider] of PROVIDERS) {
+    const key = await provider.importPublicKey({ format: "jwk", jwk: { ...rsaJwk, ...extras } });
+    assert.deepEqual({ ...key }, { type: "rsa", modulusBits: 4096 }, name);
+    assert.equal(await provider.verifySignature(RSA_V15, key, message, rsaSignature), true, name);
+    for (const vector of [VECTORS[0], VECTORS[3], VECTORS[4]] as Vector[]) {
+      const imported = await provider.importPublicKey({ format: "jwk", jwk: { ...vector.jwk, ...extras } });
+      assert.equal(await provider.verifySignature(vector.algorithm, imported, vector.data, vector.signature), true, `${name} ${vector.name}`);
+    }
+  }
+});
+
 test("a key imported by one provider cannot be used with another, and a hand-made key does nothing", async () => {
   const vector = VECTORS[0] as Vector;
   const fromNode = await nodeProvider.importPublicKey(inputFor(vector, "jwk") as never);

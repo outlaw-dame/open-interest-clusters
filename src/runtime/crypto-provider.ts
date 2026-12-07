@@ -79,6 +79,7 @@ const MAX_SALT_LENGTH = 1024;
 const MAX_KEY_BYTES = 16_384;
 const MAX_JWK_MEMBERS = 32;
 const MAX_JWK_STRING = 8_192;
+const MAX_JWK_ARRAY = 16;
 const MAX_RANDOM_BYTES = 65_536;
 const MIN_RSA_BITS = 256;
 const MAX_RSA_BITS = 16_384;
@@ -111,6 +112,18 @@ export function normalizeCryptoSignatureAlgorithm(value: unknown): CryptoSignatu
   }
 }
 
+/** A short array of short strings, copied as it is read. Holes and anything else are refused: `every` would skip a hole, an index loop does not. */
+function copyStringList(list: readonly unknown[]): string[] {
+  if (list.length > MAX_JWK_ARRAY) throw new CryptoProviderError("invalid_key");
+  const out: string[] = [];
+  for (let index = 0; index < list.length; index += 1) {
+    const item = list[index];
+    if (typeof item !== "string" || item.length > MAX_JWK_STRING) throw new CryptoProviderError("invalid_key");
+    out.push(item);
+  }
+  return out;
+}
+
 /** Copies and checks a key input. Throws `invalid_key` for anything that is not plainly a public key. */
 export function snapshotCryptoPublicKeyInput(input: unknown): CryptoPublicKeyInput {
   if (input === null || typeof input !== "object") throw new CryptoProviderError("invalid_key");
@@ -136,8 +149,8 @@ export function snapshotCryptoPublicKeyInput(input: unknown): CryptoPublicKeyInp
           copy[name] = member;
         } else if (typeof member === "boolean" || (typeof member === "number" && Number.isFinite(member))) {
           copy[name] = member;
-        } else if (Array.isArray(member) && member.length <= 16 && member.every((x) => typeof x === "string" && x.length <= MAX_JWK_STRING)) {
-          copy[name] = [...(member as string[])];
+        } else if (Array.isArray(member)) {
+          copy[name] = copyStringList(member);
         } else {
           throw new CryptoProviderError("invalid_key");
         }
