@@ -15,7 +15,8 @@ import {
 // It reads nothing from the platform at import time and has no module imports besides this package's own.
 //
 // Not covered, because Web Crypto has no such primitive: secp256k1. The provider says so in
-// `supportsSignature`, and an attempt to import a secp256k1 key is refused as `unsupported`.
+// `supportsSignature`. A secp256k1 key is still described when imported (so the caller sees the same key
+// type as from the Node provider), but it can never verify anything here.
 // Ed25519 depends on the runtime. Current Node, Deno and Bun have it; for browsers see docs/crypto-provider.md.
 
 const HASH_NAMES: Record<CryptoHashAlgorithm, string> = { "sha-256": "SHA-256", "sha-384": "SHA-384", "sha-512": "SHA-512" };
@@ -175,17 +176,20 @@ function buildWebCryptoProvider(webCrypto: Crypto): CryptoProvider {
         material = { format: "spki", der, info: describeSpki(der), imported: new Map() };
       }
       const { info } = material;
-      if (info.type === "ec" && info.curve === "secp256k1") throw new CryptoProviderError("unsupported");
+      const handle: CryptoPublicKey = { ...info };
+      // Web Crypto cannot read this curve at all, so there is nothing to import. Only the description is returned.
+      const readable = !(info.type === "ec" && info.curve === "secp256k1");
       // Import once with the natural parameters, so a bad point or a runtime without the algorithm is
       // reported here and not as a bad signature later.
-      const natural = importParams(info, "sha-256", "rsa-pkcs1-v1_5");
-      try {
-        await cryptoKeyFor(material, natural.algorithm, natural.key);
-      } catch (error) {
-        const name = (error as { name?: unknown } | null)?.name;
-        throw new CryptoProviderError(name === "NotSupportedError" ? "unsupported" : "invalid_key");
+      if (readable) {
+        const natural = importParams(info, "sha-256", "rsa-pkcs1-v1_5");
+        try {
+          await cryptoKeyFor(material, natural.algorithm, natural.key);
+        } catch (error) {
+          const name = (error as { name?: unknown } | null)?.name;
+          throw new CryptoProviderError(name === "NotSupportedError" ? "unsupported" : "invalid_key");
+        }
       }
-      const handle: CryptoPublicKey = { ...info };
       materials.set(handle, material);
       return handle;
     },

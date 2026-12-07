@@ -115,13 +115,13 @@ Measured on Node v22.23.4 with the vectors named in `tests/crypto-provider.test.
 | ECDSA P-256 (ATProto label) | `tests/atproto-label-vectors.ts`, from Node-exported SPKI | yes | yes |
 | RSA PKCS#1 v1.5 / SHA-256 | draft-cavage-12 C.1, 1024-bit key, from PEM | yes | yes |
 | RSA-PSS / SHA-512, salt 64 | RFC 9421 B.2.2 through the HTTP verifier | yes | yes |
-| ECDSA secp256k1 / SHA-256 | ATProto label signed by `@atproto/crypto` | yes | **no**. `supportsSignature` is false and the import is refused as `unsupported`. Raw `crypto.subtle` also answers `NotSupportedError` here. |
+| ECDSA secp256k1 / SHA-256 | ATProto label signed by `@atproto/crypto` | yes | **no**. `supportsSignature` is false. The key is still described as `{ type: "ec", curve: "secp256k1" }`, as the Node provider describes it, and every verification with it returns false. Raw `crypto.subtle` answers `NotSupportedError` for the curve. |
 
-Both providers gave the same verdict on every vector above, and the same key description (`type`, `curve`, `modulusBits`). They also gave identical results for the HTTP verifier on every RFC 9421 and draft-cavage vector, and for tampering, wrong keys, a bad body digest and a weak RSA key.
+Both providers gave the same verdict on every vector above, and the same key description (`type`, `curve`, `modulusBits`). They also gave identical results, reason codes included, for the HTTP verifier on every RFC 9421 and draft-cavage vector, and for tampering, wrong keys, a bad body digest, a weak RSA key and a secp256k1 key in JWK or PEM form (`invalid_key` on both: the verifier accepts no secp256k1 key).
 
 Differences worth knowing:
 
-- Node's `createPublicKey` accepts bytes after an SPKI structure. The Node provider re-exports the key and refuses an input that is not the canonical encoding, so both providers read the same bytes as the same key.
+- Node's `createPublicKey` accepts bytes after an SPKI structure, and OpenSSL reads the first PEM block and ignores the rest of the text. Both providers therefore decode a PEM themselves, with one shared rule: exactly one `PUBLIC KEY` block, blanks around it and nothing else, so a second block, a private-key block or trailing text is refused as `invalid_key`. The Node provider then re-exports the key and refuses an input that is not the canonical SPKI encoding, so both providers read the same bytes as the same key. A JWK is the exception: each provider reads it with its own platform code.
 - Web Crypto binds the hash for RSA at import time. The Web Crypto provider imports an RSA key lazily per scheme and hash and keeps each result. It drops the advisory JWK members `alg`, `use`, `key_ops` and `ext` before import, because they can disagree with the scheme the verifier chose.
 - A `KeyObject` key works only with the Node provider. The Web Crypto provider refuses it as `invalid_key`.
 - Whether a browser has Ed25519 in `crypto.subtle` depends on the browser version. That is **unverified here**. Where it is missing, the import fails with `NotSupportedError`, which becomes `unsupported` and the verifier reports `unsupported_algorithm`. Nothing passes. Edge cases of non-canonical Ed25519 or ECDSA encodings may also differ between engines. This was not checked outside Node.

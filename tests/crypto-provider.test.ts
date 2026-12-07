@@ -185,7 +185,7 @@ test("a hash that the signature was not made with does not verify", async () => 
 
 // --- secp256k1: Node only ------------------------------------------------------------------------
 
-test("secp256k1 verifies on the Node provider and is refused, not guessed at, by Web Crypto", async () => {
+test("secp256k1 verifies on the Node provider and is described but never verified by Web Crypto", async () => {
   const vector = SIGNED_LABELS.secp256k1[0];
   assert.ok(vector);
   const jwk = importAtprotoMultikey(KEYS.secp256k1).key.export({ format: "jwk" }) as Record<string, string>;
@@ -200,8 +200,11 @@ test("secp256k1 verifies on the Node provider and is refused, not guessed at, by
   assert.equal(await nodeProvider.verifySignature(K1, key, data, flip(signature)), false);
 
   assert.equal(webProvider.supportsSignature(K1), false);
-  await rejects(webProvider.importPublicKey({ format: "jwk", jwk }), (error: unknown) => error instanceof CryptoProviderError && error.code === "unsupported");
-  // Even a key description borrowed from the Node provider cannot be used to get a verdict out of Web Crypto.
+  // Web Crypto reads the key type like the Node provider does (so the verifier reports the same reason for it),
+  // but it has no way to verify with this curve: not with its own key, and not with one borrowed from Node.
+  const webKey = await webProvider.importPublicKey({ format: "jwk", jwk });
+  assert.deepEqual({ ...webKey }, { type: "ec", curve: "secp256k1" });
+  assert.equal(await webProvider.verifySignature(K1, webKey, data, signature), false);
   assert.equal(await webProvider.verifySignature(K1, key, data, signature), false);
 });
 

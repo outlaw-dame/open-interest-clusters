@@ -135,18 +135,25 @@ test("tampering, wrong keys and a bad digest are refused with the same reason on
 test("keys the verifier does not accept are invalid_key on every provider", async () => {
   const privatePem = generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }) as string;
   const p384 = createPublicKey(generateKeyPairSync("ec", { namedCurve: "P-384" }).publicKey.export({ format: "pem", type: "spki" })).export({ format: "jwk" });
-  const k1 = generateKeyPairSync("ec", { namedCurve: "secp256k1" }).publicKey.export({ format: "jwk" });
+  const k1Pair = generateKeyPairSync("ec", { namedCurve: "secp256k1" });
+  const k1 = k1Pair.publicKey.export({ format: "jwk" });
   const privateJwk = generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" });
   const cases: Array<[string, unknown]> = [["private PEM", privatePem], ["P-384 JWK", p384], ["private JWK", privateJwk], ["not a key", 42], ["array", []], ["null", null]];
   for (const [label, key] of cases) {
     const got = await everywhere((p) => verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(p, { "test-key-ed25519": { key: key as never } })).then(reason));
     assert.equal(got, "invalid_key", label);
   }
-  // secp256k1 is a key type this verifier never accepted. Web Crypto cannot even read it, which is reported the same way or as unsupported.
-  const viaNode = await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(nodeProvider, { "test-key-ed25519": { key: k1 } }));
-  assert.equal(reason(viaNode), "invalid_key");
-  const viaWeb = await verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(webProvider, { "test-key-ed25519": { key: k1 } }));
-  assert.equal(reason(viaWeb), "unsupported_algorithm");
+  // secp256k1 is a key type this verifier never accepted. Whatever the provider can or cannot read, the reason is the same.
+  const k1Pem = k1Pair.publicKey.export({ format: "pem", type: "spki" }) as string;
+  const k1Forms = [
+    ["JWK", k1],
+    ["PEM", k1Pem],
+    ["PEM with blanks around it", `\n${k1Pem}\n`]
+  ] as const;
+  for (const [label, key] of k1Forms) {
+    const got = await everywhere((p) => verifyRecommendationHttpMessageSignature(request("sig-b26"), policy(p, { "test-key-ed25519": { key } })).then(reason));
+    assert.equal(got, "invalid_key", `secp256k1 ${label}`);
+  }
 });
 
 test("a PEM with anything after the key is invalid_key on every provider, and the same PEM alone verifies", async () => {
