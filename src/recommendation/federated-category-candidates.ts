@@ -15,7 +15,7 @@ import {
 } from "./federated-category-claims.js";
 import { FEDERATED_CATEGORY_MAX_SNAPSHOT_ELEMENTS, canonicalLanguageTag, compareText, snapshotArray } from "./federated-category-internal.js";
 import { orderFederatedCategoryItems, selectFederatedCategoryClaims } from "./federated-category-order.js";
-import { isFederatedCategoryIriMapped, type RecommendationFederatedCategoryTrustStore } from "./federated-category-trust.js";
+import type { RecommendationFederatedCategoryTrustStore } from "./federated-category-trust.js";
 import type { RecommendationInterestTarget } from "./interest-signal.js";
 import type { RecommendationSourceTrustBoundary } from "./source-adapter.js";
 
@@ -49,8 +49,6 @@ export interface RecommendationFederatedCategoryAffinity {
   categoryIri: string;
   /** Who claimed it, sorted by origin. Each entry is one "this publisher says" fact. */
   publishers: readonly RecommendationFederatedCategoryPublisher[];
-  /** True when the operator's mapping table has an `exactMatch` row for this category IRI. */
-  mappedByStore: boolean;
   /** First label in language, then text order. Untrusted display text. */
   displayName: string;
   /** Catalog entity keys such as `wikidata:Q638`, sorted. Empty when the catalog does not know the category. */
@@ -224,7 +222,6 @@ export function resolveFederatedCategoryAffinity(
         .sort((left, right) => compareText(left[0], right[0]))
         .slice(0, LIMITS.maxPublishersPerCategory)
         .map(([origin, facts]) => Object.freeze({ origin, ...facts }))),
-      mappedByStore: isFederatedCategoryIriMapped(categoryIri, store),
       displayName: firstLabel.text,
       entityIds: Object.freeze([...entityIds].sort(compareText)),
       canonicalInterestIds: Object.freeze([...interestIds].sort(compareText)),
@@ -259,8 +256,8 @@ function requireAffinity(value: unknown): RecommendationFederatedCategoryAffinit
 
 /**
  * Builds `topic` candidates, one per category IRI. The verification state is `unverified_hint`,
- * and `source_asserted` only when a publisher origin was marked authenticated and either the
- * category IRI is on that same origin or the operator's mapping table names it. It never goes
+ * and `source_asserted` only when a publisher origin was marked authenticated and the
+ * category IRI is on that same origin. It never goes
  * higher. `metadata.tags` holds only hashtag-style label tokens, never the category IRI. The
  * explanation builder already handles these candidates, and shows only the provenance kind and
  * trust boundary, with no IRI or origin. Affinities that did not come from
@@ -278,11 +275,11 @@ export function buildFederatedCategoryTopicCandidates(
   if (snapshot === null) throw new TypeError("Too many federated category affinities.");
   const checked = snapshot.map(requireAffinity);
   const candidates = checked.map((affinity) => {
-    // An authenticated publisher speaking about its own category, or about one the operator mapped,
-    // counts as `source_asserted`. An authenticated publisher that names someone else's IRI as its
-    // own category id (a Wikidata entity, say) has only made a hint.
+    // An authenticated publisher speaking about a category on its own origin counts as
+    // `source_asserted`. Naming someone else's IRI as its own category id (a Wikidata entity, or an
+    // IRI the operator mapped) vouches for nothing, so that stays a hint.
     const state: RecommendationCandidateVerificationState = affinity.publishers.some((publisher) =>
-      publisher.authenticated && (publisher.idOnPublisherOrigin || affinity.mappedByStore))
+      publisher.authenticated && publisher.idOnPublisherOrigin)
       ? "source_asserted"
       : "unverified_hint";
     return normalizeRecommendationCandidate({

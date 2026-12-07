@@ -236,7 +236,7 @@ test("no network, and nothing from a profile, signal or consent record goes in o
     const result = resolveFederatedCategoryAffinity(claims(FEP.lautiEvent.tag, "https://lauti.example"), { index });
     assert.deepEqual(Object.keys(result).sort(), ["affinities", "truncated"]);
     for (const affinity of result.affinities) {
-      assert.deepEqual(Object.keys(affinity).sort(), ["canonicalInterestIds", "categoryIri", "displayName", "entityIds", "mappedByStore", "publishers", "tags"]);
+      assert.deepEqual(Object.keys(affinity).sort(), ["canonicalInterestIds", "categoryIri", "displayName", "entityIds", "publishers", "tags"]);
     }
     buildFederatedCategoryTopicCandidates(result.affinities, CANDIDATE_OPTIONS);
   } finally {
@@ -455,7 +455,7 @@ test("a trusted route outranks a bare catalog IRI when both compete for the last
   assert.ok(result.affinities.some((entry) => entry.categoryIri === "https://zzz.example/c/music"));
 });
 
-test("source_asserted needs the publisher to own the category IRI, or the operator's table to name it", () => {
+test("source_asserted needs the publisher to own the category IRI, and an operator mapping does not change that", () => {
   const state = (iri: string, origin: string, authenticated: boolean, store?: ReturnType<typeof createFederatedCategoryTrustStore>) => {
     const { affinities } = resolveFederatedCategoryAffinity(claims([tag(iri, { name: "Music" })], origin, authenticated), { index, ...(store === undefined ? {} : { store }) });
     return buildFederatedCategoryTopicCandidates(affinities, CANDIDATE_OPTIONS).map((candidate) => candidate.verification.state);
@@ -467,13 +467,15 @@ test("source_asserted needs the publisher to own the category IRI, or the operat
   // Its own category, authenticated: source_asserted. Not authenticated: still only a hint.
   assert.deepEqual(state("https://hostile.example/c/music", "https://hostile.example", true), ["source_asserted"]);
   assert.deepEqual(state("https://hostile.example/c/music", "https://hostile.example", false), ["unverified_hint"]);
-  // The operator's table naming the IRI is explicit enough.
+  // The operator mapping Q638 says something about Q638, not about this publisher. A hostile origin
+  // that names it as its own id still only gets a hint, authenticated or not.
   const mapped = createFederatedCategoryTrustStore({ mappings: [{ subject: Q638, predicate: "exactMatch", object: "https://m.example/c/music" }] });
-  assert.deepEqual(state(Q638, "https://hostile.example", true, mapped), ["source_asserted"]);
+  assert.deepEqual(state(Q638, "https://hostile.example", true, mapped), ["unverified_hint"]);
   assert.deepEqual(state(Q638, "https://hostile.example", false, mapped), ["unverified_hint"]);
-  // A closeMatch row or an unrelated row is not enough.
-  const close = createFederatedCategoryTrustStore({ mappings: [{ subject: Q638, predicate: "closeMatch", object: "https://m.example/c/music" }] });
-  assert.deepEqual(state(Q638, "https://hostile.example", true, close), ["unverified_hint"]);
+  // The owner of a mapped category keeps source_asserted.
+  const own = createFederatedCategoryTrustStore({ mappings: [{ subject: "https://m.example/c/music", predicate: "exactMatch", object: Q638 }] });
+  assert.deepEqual(state("https://m.example/c/music", "https://m.example", true, own), ["source_asserted"]);
+  assert.deepEqual(state("https://m.example/c/music", "https://hostile.example", true, own), ["unverified_hint"]);
 });
 
 test("one publisher that owns the category is enough, and a foreign authenticated one adds nothing", () => {
