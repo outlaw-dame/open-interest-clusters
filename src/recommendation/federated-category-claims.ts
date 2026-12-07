@@ -245,16 +245,18 @@ function hasCategoryType(type: unknown): boolean | null {
 
 function publisherOriginOf(options: RecommendationFederatedCategoryNormalizeOptions): { origin: string; authenticated: boolean } {
   if (options === null || typeof options !== "object") throw new TypeError("Invalid federated category options.");
+  // Each option is read once. A getter that answers differently the second time must not matter.
+  const { publisherOrigin, publisherOriginAuthenticated } = options;
   let origin: string;
   try {
-    origin = normalizePublicHttpsOrigin(options.publisherOrigin);
+    origin = normalizePublicHttpsOrigin(publisherOrigin);
   } catch {
     throw new TypeError("Invalid federated category publisher origin.");
   }
-  if (options.publisherOriginAuthenticated !== undefined && typeof options.publisherOriginAuthenticated !== "boolean") {
+  if (publisherOriginAuthenticated !== undefined && typeof publisherOriginAuthenticated !== "boolean") {
     throw new TypeError("Invalid federated category publisher authentication flag.");
   }
-  return { origin, authenticated: options.publisherOriginAuthenticated === true };
+  return { origin, authenticated: publisherOriginAuthenticated === true };
 }
 
 type EntryResult = RecommendationFederatedCategoryNormalizeResult | { ok: false; reason: "other_type" };

@@ -310,3 +310,21 @@ test("a hostile Proxy or getter in `tag` ends in one fixed refusal and never thr
   entry.revoke();
   assert.deepEqual(normalizeActivityPubCategoryTags([entry.proxy, category()], opts).claims.length, 1);
 });
+
+test("options are read once: a getter that says undefined and then true does not authenticate the origin", () => {
+  let reads = 0;
+  const options = {
+    publisherOrigin: ORIGIN,
+    get publisherOriginAuthenticated(): boolean {
+      reads += 1;
+      return (reads === 1 ? undefined : true) as boolean;
+    }
+  };
+  const single = normalizeActivityPubCategoryTag(category(), options);
+  assert.equal(single.ok && single.claim.publisherOriginAuthenticated, false);
+  assert.equal(reads, 1);
+  reads = 0;
+  const batch = normalizeActivityPubCategoryTags([category()], options);
+  assert.equal(batch.claims[0]?.publisherOriginAuthenticated, false);
+  assert.equal(reads, 1);
+});
