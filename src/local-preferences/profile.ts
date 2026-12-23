@@ -1,6 +1,7 @@
 import {
   applyFeedbackEvent,
   createBanditArmState,
+  getBanditPreference,
   scoreBanditState,
   type BanditArmState
 } from "../scoring/bandit.js";
@@ -131,7 +132,8 @@ export function scoreLocalPreference(
     ? scoreBanditState(state, 100)
     : 0;
 
-  const weight = clampWeight((interest?.weight ?? 0) + banditScore * 10);
+  // Only what the feedback says moves the weight. The exploration bonus in `banditScore` is positive even for a hidden item.
+  const weight = clampWeight((interest?.weight ?? 0) + (state ? getBanditPreference(state) * 10 : 0));
 
   let reason: LocalPreferenceExplanation["reason"] = "neutral";
 

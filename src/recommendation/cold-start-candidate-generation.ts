@@ -44,6 +44,23 @@ export interface RecommendationColdStartMatchFeatures {
   profileAffinityWeight: number;
   languageCompatibility: RecommendationColdStartLanguageCompatibility;
   matchedLanguages: readonly string[];
+  /** Combined weight of the disliked profile targets this candidate matches. Left out when there are none. */
+  profileAversionWeight?: number;
+  /** From the caller's `candidateSignals`. Left out when not given. */
+  followedByCount?: number;
+  /** From the caller's `candidateSignals`. Left out when not given. */
+  evidenceStrength?: number;
+}
+
+/**
+ * What the caller knows about a candidate beyond its public metadata. It is matched on this side only and
+ * never sent to a candidate source.
+ */
+export interface RecommendationColdStartCandidateSignals {
+  /** How many accounts the subject follows that also follow this candidate. Above zero, the candidate needs no shared interest. */
+  followedByCount?: number;
+  /** How strong the public evidence for the match is, from 0 to 1, such as how much an account posts about it. */
+  evidenceStrength?: number;
 }
 
 export interface RecommendationColdStartMatchedProfileTarget {
@@ -76,6 +93,8 @@ export interface RecommendationColdStartCandidateGenerationInput {
    * before ranking and before the candidate cap, so it cannot take a slot from a usable candidate.
    */
   excludeSourceIds?: readonly string[];
+  /** Keyed by candidate ID. Entries for candidates no source returned are ignored. */
+  candidateSignals?: ReadonlyMap<string, RecommendationColdStartCandidateSignals>;
   signal?: AbortSignal;
 }
 
@@ -90,6 +109,11 @@ interface ProfileMatchIndex {
   canonicalInterests: ReadonlyMap<string, RecommendationProfileEntry>;
   tags: ReadonlyMap<string, RecommendationProfileEntry>;
   entities: ReadonlyMap<string, RecommendationProfileEntry>;
+}
+
+interface ProfileMatchIndexes {
+  liked: ProfileMatchIndex;
+  disliked: ProfileMatchIndex;
 }
 
 interface SourceReadOutcome {
@@ -112,6 +136,8 @@ const MAX_MERGED_METADATA_VALUES = 128;
 const MAX_MERGED_LANGUAGES = 32;
 const MAX_MERGED_PROVENANCE = 32;
 const MAX_SOURCE_REQUEST_INTERESTS = 256;
+const MAX_CANDIDATE_SIGNALS = 64_000;
+const MAX_FOLLOWED_BY_COUNT = 1_000_000;
 const CANDIDATE_KIND_SET = new Set<string>(RECOMMENDATION_CANDIDATE_KINDS);
 const MATCHABLE_TARGET_KINDS = new Set<RecommendationInterestTargetKind>([
   "canonical_interest",
@@ -182,7 +208,7 @@ function normalizedTag(value: string): string {
 }
 
 function profileEntryWeight(entry: RecommendationProfileEntry): number {
-  return Math.max(0, Math.min(1, entry.score)) * Math.max(0, Math.min(1, entry.confidence));
+  return Math.min(1, Math.abs(entry.score)) * Math.max(0, Math.min(1, entry.confidence));
 }
 
 function chooseStrongerProfileEntry(
@@ -196,13 +222,24 @@ function chooseStrongerProfileEntry(
   return right.updatedAt > left.updatedAt ? right : left;
 }
 
-function buildProfileMatchIndex(profile: RecommendationProfileSnapshot): ProfileMatchIndex {
+function isLiked(entry: RecommendationProfileEntry): boolean {
+  return entry.score > 0 && entry.positiveSignalCount > 0;
+}
+
+function isDisliked(entry: RecommendationProfileEntry): boolean {
+  return entry.score < 0 && entry.negativeSignalCount > 0;
+}
+
+function buildProfileMatchIndex(
+  profile: RecommendationProfileSnapshot,
+  include: (entry: RecommendationProfileEntry) => boolean
+): ProfileMatchIndex {
   const canonicalInterests = new Map<string, RecommendationProfileEntry>();
   const tags = new Map<string, RecommendationProfileEntry>();
   const entities = new Map<string, RecommendationProfileEntry>();
 
   for (const entry of profile.entries) {
-    if (entry.score <= 0 || entry.positiveSignalCount === 0 || !MATCHABLE_TARGET_KINDS.has(entry.target.kind)) {
+    if (!include(entry) || !MATCHABLE_TARGET_KINDS.has(entry.target.kind)) {
       continue;
     }
 
@@ -444,6 +481,20 @@ function matchedTarget(entry: RecommendationProfileEntry): RecommendationColdSta
   return Object.freeze({ kind: entry.target.kind, key: entry.target.key, weight: profileEntryWeight(entry) });
 }
 
+/**
+ * Whether two language tags name the same language for a reader. A region is ignored, so `en` matches
+ * `en-US`. Two different scripts are not the same (`zh-Hans`, `zh-Hant`), and a missing script matches any.
+ */
+function sameLanguage(left: string, right: string): boolean {
+  const [leftPrimary, ...leftRest] = left.toLocaleLowerCase("en-US").split("-");
+  const [rightPrimary, ...rightRest] = right.toLocaleLowerCase("en-US").split("-");
+  if (leftPrimary !== rightPrimary) return false;
+  const script = (rest: readonly string[]) => rest.slice(0, 2).find((part) => /^[a-z]{4}$/u.test(part));
+  const leftScript = script(leftRest);
+  const rightScript = script(rightRest);
+  return leftScript === undefined || rightScript === undefined || leftScript === rightScript;
+}
+
 function languageFeatures(
   candidate: RecommendationCandidate,
   requestedLanguages: readonly string[] | undefined
@@ -454,9 +505,8 @@ function languageFeatures(
   if (candidate.metadata.languages.length === 0) {
     return { compatibility: "unknown", matched: Object.freeze([]) };
   }
-  const requested = new Set(requestedLanguages.map((value) => value.toLocaleLowerCase("en-US")));
   const matched = candidate.metadata.languages
-    .filter((value) => requested.has(value.toLocaleLowerCase("en-US")))
+    .filter((value) => requestedLanguages.some((requested) => sameLanguage(requested, value)))
     .sort();
   return {
     compatibility: matched.length === 0 ? "incompatible" : "compatible",
@@ -464,11 +514,12 @@ function languageFeatures(
   };
 }
 
-function matchCandidate(
-  candidate: RecommendationCandidate,
-  profileIndex: ProfileMatchIndex,
-  languages: readonly string[] | undefined
-): RecommendationColdStartMatchFeatures | undefined {
+function matchProfileTargets(candidate: RecommendationCandidate, profileIndex: ProfileMatchIndex): {
+  canonicalInterestIds: string[];
+  tags: string[];
+  entityIds: string[];
+  targets: RecommendationColdStartMatchedProfileTarget[];
+} {
   const canonicalInterestIds: string[] = [];
   const tags: string[] = [];
   const entityIds: string[] = [];
@@ -495,12 +546,29 @@ function matchCandidate(
       targetByIdentity.set(`${entry.target.kind}:${entry.target.key}`, entry);
     }
   }
-  if (targetByIdentity.size === 0) return undefined;
-
-  const matchedProfileTargets = [...targetByIdentity.values()]
+  const targets = [...targetByIdentity.values()]
     .map(matchedTarget)
     .sort((left, right) => left.kind.localeCompare(right.kind) || left.key.localeCompare(right.key));
-  const profileAffinityWeight = matchedProfileTargets.reduce((total, target) => total + target.weight, 0);
+  return { canonicalInterestIds, tags, entityIds, targets };
+}
+
+function totalWeight(targets: readonly RecommendationColdStartMatchedProfileTarget[]): number {
+  return targets.reduce((total, target) => total + target.weight, 0);
+}
+
+function matchCandidate(
+  candidate: RecommendationCandidate,
+  profileIndexes: ProfileMatchIndexes,
+  languages: readonly string[] | undefined,
+  signals: RecommendationColdStartCandidateSignals | undefined
+): RecommendationColdStartMatchFeatures | undefined {
+  const { canonicalInterestIds, tags, entityIds, targets: matchedProfileTargets } =
+    matchProfileTargets(candidate, profileIndexes.liked);
+  const followedByCount = signals?.followedByCount ?? 0;
+  if (matchedProfileTargets.length === 0 && followedByCount === 0) return undefined;
+
+  const profileAffinityWeight = totalWeight(matchedProfileTargets);
+  const profileAversionWeight = totalWeight(matchProfileTargets(candidate, profileIndexes.disliked).targets);
   const language = languageFeatures(candidate, languages);
 
   return Object.freeze({
@@ -510,18 +578,56 @@ function matchCandidate(
     matchedProfileTargets: Object.freeze(matchedProfileTargets),
     profileAffinityWeight,
     languageCompatibility: language.compatibility,
-    matchedLanguages: language.matched
+    matchedLanguages: language.matched,
+    ...(profileAversionWeight === 0 ? {} : { profileAversionWeight }),
+    ...(followedByCount === 0 ? {} : { followedByCount }),
+    ...(signals?.evidenceStrength === undefined ? {} : { evidenceStrength: signals.evidenceStrength })
   });
+}
+
+/** Matched interests, with being followed by accounts the subject follows counted as one more reason. */
+function reasonCount(match: RecommendationColdStartMatchFeatures): number {
+  return match.matchedProfileTargets.length + (match.followedByCount === undefined ? 0 : 1);
+}
+
+function netAffinity(match: RecommendationColdStartMatchFeatures): number {
+  return match.profileAffinityWeight - (match.profileAversionWeight ?? 0);
+}
+
+function normalizeCandidateSignals(value: unknown): ReadonlyMap<string, RecommendationColdStartCandidateSignals> {
+  const normalized = new Map<string, RecommendationColdStartCandidateSignals>();
+  if (value === undefined) return normalized;
+  if (!(value instanceof Map) || value.size > MAX_CANDIDATE_SIGNALS) {
+    throw new TypeError("Invalid cold-start candidate signals.");
+  }
+  for (const [candidateId, signals] of value) {
+    boundedString(candidateId, MAX_REQUEST_ID_LENGTH, "Invalid cold-start candidate signals.");
+    if (!isRecord(signals)) throw new TypeError("Invalid cold-start candidate signals.");
+    const { followedByCount, evidenceStrength } = signals;
+    if (
+      (followedByCount !== undefined && (typeof followedByCount !== "number" ||
+        !Number.isSafeInteger(followedByCount) || followedByCount < 0 || followedByCount > MAX_FOLLOWED_BY_COUNT)) ||
+      (evidenceStrength !== undefined && (typeof evidenceStrength !== "number" ||
+        !(evidenceStrength >= 0 && evidenceStrength <= 1)))
+    ) throw new TypeError("Invalid cold-start candidate signals.");
+    normalized.set(candidateId, {
+      ...(followedByCount === undefined ? {} : { followedByCount }),
+      ...(evidenceStrength === undefined ? {} : { evidenceStrength })
+    });
+  }
+  return normalized;
 }
 
 function compareGeneratedCandidates(
   left: RecommendationColdStartGeneratedCandidate,
   right: RecommendationColdStartGeneratedCandidate
 ): number {
-  const targetCount = right.match.matchedProfileTargets.length - left.match.matchedProfileTargets.length;
+  const targetCount = reasonCount(right.match) - reasonCount(left.match);
   if (targetCount !== 0) return targetCount;
-  const affinity = right.match.profileAffinityWeight - left.match.profileAffinityWeight;
+  const affinity = netAffinity(right.match) - netAffinity(left.match);
   if (affinity !== 0) return affinity;
+  const followedBy = (right.match.followedByCount ?? 0) - (left.match.followedByCount ?? 0);
+  if (followedBy !== 0) return followedBy;
   const languageRank: Readonly<Record<RecommendationColdStartLanguageCompatibility, number>> = {
     not_requested: 1,
     unknown: 1,
@@ -530,6 +636,8 @@ function compareGeneratedCandidates(
   };
   const language = languageRank[right.match.languageCompatibility] - languageRank[left.match.languageCompatibility];
   if (language !== 0) return language;
+  const evidence = (right.match.evidenceStrength ?? 0) - (left.match.evidenceStrength ?? 0);
+  if (evidence !== 0) return evidence;
   const verification = VERIFICATION_STRENGTH[right.candidate.verification.state] - VERIFICATION_STRENGTH[left.candidate.verification.state];
   if (verification !== 0) return verification;
   const observed = right.candidate.observedAt.localeCompare(left.candidate.observedAt);
@@ -561,6 +669,7 @@ function validateInput(input: RecommendationColdStartCandidateGenerationInput): 
   maxCandidates: number;
   concurrency: number;
   excludeSourceIds: ReadonlySet<string>;
+  candidateSignals: ReadonlyMap<string, RecommendationColdStartCandidateSignals>;
   signal?: AbortSignal;
 } {
   if (!isRecord(input)) throw new TypeError("Invalid cold-start candidate generation input.");
@@ -621,6 +730,7 @@ function validateInput(input: RecommendationColdStartCandidateGenerationInput): 
     maxCandidates,
     concurrency,
     excludeSourceIds,
+    candidateSignals: normalizeCandidateSignals(input.candidateSignals),
     ...(input.signal === undefined ? {} : { signal: input.signal })
   };
 }
@@ -630,8 +740,11 @@ export async function generateRecommendationColdStartCandidates(
 ): Promise<RecommendationColdStartCandidateGenerationResult> {
   const input = validateInput(rawInput);
   assertNotAborted(input.signal);
-  const profileIndex = buildProfileMatchIndex(input.profile);
-  const canonicalInterestIds = canonicalInterestRequest(profileIndex);
+  const profileIndexes: ProfileMatchIndexes = {
+    liked: buildProfileMatchIndex(input.profile, isLiked),
+    disliked: buildProfileMatchIndex(input.profile, isDisliked)
+  };
+  const canonicalInterestIds = canonicalInterestRequest(profileIndexes.liked);
 
   if (input.sources.length === 0) {
     return Object.freeze({
@@ -689,7 +802,7 @@ export async function generateRecommendationColdStartCandidates(
   for (const group of candidateGroups.values()) {
     const candidate = mergeCandidateGroup(group);
     if (hasExcludedProvenanceSource(candidate, input.excludeSourceIds)) continue;
-    const match = matchCandidate(candidate, profileIndex, input.languages);
+    const match = matchCandidate(candidate, profileIndexes, input.languages, input.candidateSignals.get(candidate.candidateId));
     if (match === undefined) continue;
     generated.push(Object.freeze({ candidate, match }));
   }

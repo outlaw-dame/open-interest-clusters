@@ -99,6 +99,7 @@ export {
   RECOMMENDATION_COLD_START_SOURCE_FAILURE_CODES,
   type RecommendationColdStartCandidateGenerationInput,
   type RecommendationColdStartCandidateGenerationResult,
+  type RecommendationColdStartCandidateSignals,
   type RecommendationColdStartGeneratedCandidate,
   type RecommendationColdStartLanguageCompatibility,
   type RecommendationColdStartMatchFeatures,
@@ -309,6 +310,7 @@ export {
   createBanditArmState,
   decayBanditState,
   getBanditObservationCount,
+  getBanditPreference,
   scoreBanditState
 } from "./scoring/bandit.js";
 
