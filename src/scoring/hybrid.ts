@@ -1,6 +1,6 @@
 import type { ClusterEntityMatch } from "../entities/types.js";
 import type { BanditArmState } from "./bandit.js";
-import { scoreBanditState, getBanditObservationCount } from "./bandit.js";
+import { getBanditObservationCount, getBanditPreference, scoreBanditState } from "./bandit.js";
 
 export interface HybridScoreInput {
   deterministic?: Map<string, number>;
@@ -59,6 +59,19 @@ function getOrCreate(
   return created;
 }
 
+/** The expected reward of an arm nothing is known about. */
+const NEUTRAL_REWARD = 0.5;
+
+/**
+ * Keeps disliked arms below unseen ones, and unseen ones below liked ones. The exploration bonus is always
+ * positive, so an arm people hide or ignore does not get it, and an unseen arm gets the neutral reward.
+ */
+function banditContribution(state: BanditArmState | undefined, totalObservations: number): number {
+  if (state === undefined) return NEUTRAL_REWARD;
+  const preference = getBanditPreference(state);
+  return preference > 0 ? scoreBanditState(state, totalObservations) : NEUTRAL_REWARD + preference;
+}
+
 export function hybridScore(input: HybridScoreInput): HybridScoreResult[] {
   const scores = new Map<string, HybridScoreResult>();
 
@@ -103,30 +116,22 @@ export function hybridScore(input: HybridScoreInput): HybridScoreResult[] {
     + sumObservations(input.contextualBanditStates)
     + sumObservations(input.sessionBanditStates);
 
-  if (input.banditStates) {
-    for (const [clusterId, state] of input.banditStates.entries()) {
-      const score = scoreBanditState(state, totalObs);
-      const existing = getOrCreate(scores, clusterId);
-      existing.components.bandit += score;
-      existing.score += score;
-    }
+  // Every arm needs a row before any is scored, so an arm seen in one map is compared in the others too.
+  const banditMaps = [
+    { states: input.banditStates, component: "bandit", weight: 1 },
+    { states: input.contextualBanditStates, component: "contextual", weight: 0.7 },
+    { states: input.sessionBanditStates, component: "session", weight: 0.5 }
+  ] as const;
+  for (const { states } of banditMaps) {
+    for (const clusterId of states?.keys() ?? []) getOrCreate(scores, clusterId);
   }
 
-  if (input.contextualBanditStates) {
-    for (const [clusterId, state] of input.contextualBanditStates.entries()) {
-      const score = scoreBanditState(state, totalObs) * 0.7;
-      const existing = getOrCreate(scores, clusterId);
-      existing.components.contextual += score;
-      existing.score += score;
-    }
-  }
-
-  if (input.sessionBanditStates) {
-    for (const [clusterId, state] of input.sessionBanditStates.entries()) {
-      const score = scoreBanditState(state, totalObs) * 0.5;
-      const existing = getOrCreate(scores, clusterId);
-      existing.components.session += score;
-      existing.score += score;
+  for (const { states, component, weight } of banditMaps) {
+    if (!states || states.size === 0) continue;
+    for (const result of scores.values()) {
+      const score = banditContribution(states.get(result.clusterId), totalObs) * weight;
+      result.components[component] += score;
+      result.score += score;
     }
   }
 

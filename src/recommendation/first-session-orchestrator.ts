@@ -5,6 +5,7 @@ import type { RecommendationCandidateEligibilityResult } from "./candidate-eligi
 import type { RecommendationCandidateSourceAdapter } from "./candidate-source-adapter.js";
 import {
   generateRecommendationColdStartCandidates,
+  type RecommendationColdStartCandidateSignals,
   type RecommendationColdStartGeneratedCandidate,
   type RecommendationColdStartSourceFailure
 } from "./cold-start-candidate-generation.js";
@@ -57,6 +58,8 @@ export interface RecommendationFirstSessionRequest {
   excludeCandidateIds?: readonly string[];
   /** Provenance source IDs (such as curated-set source IDs) whose candidates are left out before ranking. */
   excludeSourceIds?: readonly string[];
+  /** What the caller knows about candidates, keyed by candidate ID. Never sent to a candidate source. */
+  candidateSignals?: ReadonlyMap<string, RecommendationColdStartCandidateSignals>;
   signal?: AbortSignal;
 }
 
@@ -134,6 +137,7 @@ function normalizeRequest(request: RecommendationFirstSessionRequest): Recommend
   if (request.minScore !== undefined) normalized.minScore = request.minScore;
   if (request.excludeCandidateIds !== undefined) normalized.excludeCandidateIds = request.excludeCandidateIds;
   if (request.excludeSourceIds !== undefined) normalized.excludeSourceIds = request.excludeSourceIds;
+  if (request.candidateSignals !== undefined) normalized.candidateSignals = request.candidateSignals;
   if (request.signal !== undefined) normalized.signal = request.signal;
   return Object.freeze(normalized);
 }
@@ -206,6 +210,7 @@ export function createRecommendationFirstSessionOrchestrator(
         ...(options.perSourceLimit === undefined ? {} : { perSourceLimit: options.perSourceLimit }),
         ...(options.maxCandidates === undefined ? {} : { maxCandidates: options.maxCandidates }),
         ...(options.sourceConcurrency === undefined ? {} : { concurrency: options.sourceConcurrency }),
+        ...(request.candidateSignals === undefined ? {} : { candidateSignals: request.candidateSignals }),
         ...(request.excludeSourceIds === undefined ? {} : { excludeSourceIds: request.excludeSourceIds }),
         ...(request.signal === undefined ? {} : { signal: request.signal })
       });

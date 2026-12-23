@@ -27,9 +27,9 @@ Every name on a subpath is the same binding the root exports (the tests check id
 
 | Subpath | Runtime exports | Named exports (types included) | Built file |
 | --- | --- | --- | --- |
-| `./portable` | 186 | 401 (215 are types) | `dist/src/portable.js` |
+| `./portable` | 187 | 403 (216 are types) | `dist/src/portable.js` |
 | `./crypto-provider` | 9 | 18 (9 are types) | `dist/src/crypto-provider-entry.js` |
-| `.` (root, for comparison) | 595 | not counted | `dist/src/index.js` |
+| `.` (root, for comparison) | 619 | not counted | `dist/src/index.js` |
 
 `./crypto-provider` exports `CryptoProviderError`, `guardCryptoProvider`, `createWebCryptoProvider`, `bytesToHex`, `sha256Bytes`, `sha256Hex`, `sha256HexAsync`, `sha256Fingerprint` and `sha256FingerprintAsync`, plus types.
 
@@ -96,7 +96,7 @@ esbuild app.ts --bundle --platform=neutral --format=esm --outfile=bundle.neutral
 
 | Check | Result |
 | --- | --- |
-| Node ESM import of `.`, `./portable`, `./crypto-provider` | 595, 186 and 9 runtime exports |
+| Node ESM import of `.`, `./portable`, `./crypto-provider` | 619, 187 and 9 runtime exports |
 | esbuild `browser` | no errors, 153,663 bytes (150.1 kb), unminified |
 | esbuild `neutral` | no errors, 153,663 bytes (150.1 kb), unminified |
 | `node:` imports or `require(` in either bundle | none |

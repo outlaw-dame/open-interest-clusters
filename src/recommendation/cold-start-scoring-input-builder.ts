@@ -57,6 +57,10 @@ const DEFAULT_CONCURRENCY = 4;
 const MAX_CONCURRENCY = 16;
 const MIN_ADDITIVE_FEATURE = -1;
 const MAX_ADDITIVE_FEATURE = 1;
+/** How much of the room left above the interest match strong evidence can fill. Small, so it orders equal matches. */
+const EVIDENCE_SHARE = 0.2;
+/** About this many shared follows reach two thirds of the full social score, so a few count and hundreds don't dominate. */
+const FOLLOWED_BY_SCALE = 3;
 
 function assertNotAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted === true) {
@@ -130,8 +134,24 @@ function deterministicScore(candidate: RecommendationColdStartGeneratedCandidate
   const languageMultiplier = candidate.match.languageCompatibility === "incompatible" ? 0 :
     candidate.match.languageCompatibility === "compatible" ? 1 :
     0.85;
-  const normalized = Math.tanh(base) * languageMultiplier;
-  return Math.max(0, Math.min(1, normalized));
+  const aversion = optionalFeature(candidate.match.profileAversionWeight, Number.MAX_VALUE, "Invalid cold-start profile aversion weight.");
+  const evidence = optionalFeature(candidate.match.evidenceStrength, 1, "Invalid cold-start evidence strength.");
+  const affinity = Math.tanh(base - aversion);
+  // A dislike lowers the score whatever the language, and can take it below zero for a candidate found socially.
+  if (affinity <= 0) return Math.max(-1, affinity);
+  return Math.min(1, affinity + (1 - affinity) * EVIDENCE_SHARE * evidence) * languageMultiplier;
+}
+
+function optionalFeature(value: unknown, maximum: number, message: string): number {
+  if (value === undefined) return 0;
+  const normalized = finiteNumber(value, message);
+  if (normalized < 0 || normalized > maximum) throw new RangeError(message);
+  return normalized;
+}
+
+function followedByScore(candidate: RecommendationColdStartGeneratedCandidate): number {
+  const count = optionalFeature(candidate.match.followedByCount, Number.MAX_SAFE_INTEGER, "Invalid cold-start followed-by count.");
+  return 1 - Math.exp(-count / FOLLOWED_BY_SCALE);
 }
 
 function normalizeEntityMatch(
@@ -242,6 +262,8 @@ export async function buildColdStartScoringInput(
     seen.add(candidate.candidateId);
     candidateByScoringId.set(candidate.candidateId, candidate);
     deterministic.set(candidate.candidateId, deterministicScore(item.generated));
+    const social = followedByScore(item.generated);
+    if (social > 0) graphBoost.set(candidate.candidateId, social);
   }
 
   if (options.resolveFeatures !== undefined) {
@@ -292,7 +314,10 @@ export async function buildColdStartScoringInput(
       if (item === undefined || features === undefined) continue;
       const candidateId = item.generated.candidate.candidateId;
       if (features.entityMatch !== undefined) entityMatches.push(features.entityMatch);
-      if (features.graphBoost !== undefined) graphBoost.set(candidateId, features.graphBoost);
+      if (features.graphBoost !== undefined) {
+        const combined = (graphBoost.get(candidateId) ?? 0) + features.graphBoost;
+        graphBoost.set(candidateId, Math.max(MIN_ADDITIVE_FEATURE, Math.min(MAX_ADDITIVE_FEATURE, combined)));
+      }
       if (features.embeddingSimilarity !== undefined) {
         embeddingSimilarity.set(candidateId, features.embeddingSimilarity);
       }

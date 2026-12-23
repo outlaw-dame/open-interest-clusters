@@ -436,6 +436,7 @@
     "generateRecommendationColdStartCandidates",
     "getAnnProviderCapabilities",
     "getBanditObservationCount",
+    "getBanditPreference",
     "getFederatedCategoryInterestTargets",
     "getFederatedCategoryRelations",
     "getFederatedCategoryWikidataId",
@@ -1615,7 +1616,8 @@
       "matched_entity",
       "language_compatible",
       "from_curated_collection",
-      "directory_hint_only"
+      "directory_hint_only",
+      "followed_by_followed_accounts"
     ],
     "RECOMMENDATION_STRUCTURED_EXPLANATION_SCORE_COMPONENTS": [
       "deterministic",
@@ -1764,6 +1766,7 @@
       "findRecommendationCatalogTopicInIndex",
       "generateRecommendationColdStartCandidates",
       "getBanditObservationCount",
+      "getBanditPreference",
       "getRecommendationStateDomainMetadata",
       "getTimeBucket",
       "guardCryptoProvider",

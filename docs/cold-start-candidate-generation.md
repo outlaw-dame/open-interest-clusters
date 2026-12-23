@@ -45,9 +45,20 @@ The generic Phase 2 matcher admits only positive profile entries with at least o
 | `keyword` | `tags` |
 | `entity` | `entityIds` |
 
-`moderation_label` is never treated as positive affinity evidence. Negative or zero-score entries are also excluded. `domain`, `creator`, and `collection` targets are not guessed into unrelated metadata fields; later candidate-type-specific matching can add explicit semantics where justified.
+`moderation_label` is never treated as affinity evidence, positive or negative. Zero-score entries are excluded. A disliked target (a negative score with at least one negative signal) never admits a candidate. It is matched the same way, reported as `profileAversionWeight`, and lowers the score of candidates that were admitted for another reason. `domain`, `creator`, and `collection` targets are not guessed into unrelated metadata fields; later candidate-type-specific matching can add explicit semantics where justified.
+
+A language matches its regional forms in both directions, so a reader of `en` matches `en-US`. Different scripts do not match (`zh-Hans`, `zh-Hant`), and a tag without a script matches any.
 
 Language compatibility is emitted as a feature (`not_requested`, `unknown`, `compatible`, or `incompatible`) rather than being mistaken for user affinity.
+
+## Candidate signals
+
+`candidateSignals` is an optional map, keyed by candidate ID, of what the caller already knows:
+
+- `followedByCount`: how many accounts the subject follows that also follow the candidate. Above zero, the candidate is admitted without a shared interest, gets a `graph` score of `1 - exp(-count / 3)`, and is explained with `followed_by_followed_accounts`.
+- `evidenceStrength`: from 0 to 1, how strong the public evidence for the match is. It fills up to a fifth of the room left above the interest match, so it orders equal matches instead of leaving them in ID order.
+
+The signals are matched after the source reads and are never part of a source request. The caller is responsible for leaving out accounts that hide their follow lists before counting.
 
 ## Source fan-out
 

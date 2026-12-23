@@ -36,7 +36,8 @@ export const RECOMMENDATION_STRUCTURED_EXPLANATION_REASON_CODES = [
   "matched_entity",
   "language_compatible",
   "from_curated_collection",
-  "directory_hint_only"
+  "directory_hint_only",
+  "followed_by_followed_accounts"
 ] as const;
 
 export type RecommendationStructuredExplanationReasonCode =
@@ -81,6 +82,8 @@ export interface RecommendationStructuredExplanation {
   reasonCodes: readonly RecommendationStructuredExplanationReasonCode[];
   /** Profile targets the candidate matched, strongest first. */
   matchedTargets: readonly RecommendationStructuredExplanationTarget[];
+  /** How many accounts the person follows that follow this one. Left out when unknown or zero. */
+  followedByCount?: number;
   language: {
     compatibility: RecommendationColdStartLanguageCompatibility;
     matched: readonly string[];
@@ -117,7 +120,7 @@ const VERIFICATION_STATES = new Set<string>(RECOMMENDATION_CANDIDATE_VERIFICATIO
 const TRUST_BOUNDARIES = new Set<string>(RECOMMENDATION_SOURCE_TRUST_BOUNDARIES);
 const CURATED_KINDS = new Set<string>(["curated_account_set", "starter_pack", "legacy_follow_pack"]);
 
-const TOP_KEYS = new Set(["schemaVersion", "candidateId", "candidateKind", "reasonCodes", "matchedTargets", "language", "sources", "scoreComponents", "verification"]);
+const TOP_KEYS = new Set(["schemaVersion", "candidateId", "candidateKind", "reasonCodes", "matchedTargets", "followedByCount", "language", "sources", "scoreComponents", "verification"]);
 const TARGET_KEYS = new Set(["kind", "key", "weight"]);
 const LANGUAGE_KEYS = new Set(["compatibility", "matched"]);
 const SOURCE_KEYS = new Set(["kind", "trustBoundary", "curator"]);
@@ -188,6 +191,11 @@ export function normalizeRecommendationStructuredExplanation(
     });
   });
 
+  const followedByCount = value.followedByCount;
+  if (followedByCount !== undefined && (!Number.isSafeInteger(followedByCount) || (followedByCount as number) < 1)) {
+    throw new TypeError(INVALID);
+  }
+
   if (!isRecord(value.language)) throw new TypeError(INVALID);
   exactKeys(value.language, LANGUAGE_KEYS, INVALID);
   if (typeof value.language.compatibility !== "string" || !LANGUAGE_COMPATIBILITY.has(value.language.compatibility)) {
@@ -232,6 +240,7 @@ export function normalizeRecommendationStructuredExplanation(
     candidateKind: value.candidateKind as RecommendationCandidateKind,
     reasonCodes: Object.freeze(reasonCodes),
     matchedTargets: Object.freeze(targets),
+    ...(followedByCount === undefined ? {} : { followedByCount: followedByCount as number }),
     language: Object.freeze({
       compatibility: value.language.compatibility as RecommendationColdStartLanguageCompatibility,
       matched: Object.freeze(matchedLanguages)
@@ -285,6 +294,8 @@ export function createRecommendationStructuredExplanation(
   if (provenance.length > 0 && provenance.every((item) => item.kind === "third_party_directory_hint")) {
     reasons.add("directory_hint_only");
   }
+  const followedByCount = match.followedByCount ?? 0;
+  if (followedByCount > 0) reasons.add("followed_by_followed_accounts");
 
   const distinctSources = new Map<string, RecommendationStructuredExplanationSource>();
   for (const item of provenance) {
@@ -314,6 +325,7 @@ export function createRecommendationStructuredExplanation(
     candidateKind: candidate.kind,
     reasonCodes: [...reasons].sort((left, right) => (REASON_ORDER.get(left) ?? 0) - (REASON_ORDER.get(right) ?? 0)),
     matchedTargets: targets.map((target) => ({ kind: target.kind, key: target.key, weight: target.weight })),
+    ...(followedByCount === 0 ? {} : { followedByCount }),
     language: { compatibility: match.languageCompatibility, matched: [...match.matchedLanguages].sort().slice(0, MAX_LANGUAGES) },
     sources,
     scoreComponents,

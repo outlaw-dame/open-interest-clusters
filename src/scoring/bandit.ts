@@ -83,6 +83,17 @@ export function getBanditObservationCount(state: Readonly<BanditArmState>): numb
   return Math.max(0, state.impressions + state.positiveSignals + state.negativeSignals);
 }
 
+function meanReward(decayed: Readonly<BanditArmState>): number {
+  const alpha = 1 + decayed.positiveSignals;
+  const beta = 1 + decayed.negativeSignals + Math.max(0, decayed.impressions - decayed.positiveSignals);
+  return alpha / (alpha + beta);
+}
+
+/** What feedback says about an arm, from -0.5 (disliked) to 0.5 (liked), with 0 for no feedback. No exploration bonus. */
+export function getBanditPreference(state: Readonly<BanditArmState>, options: BanditUpdateOptions = {}): number {
+  return meanReward(decayBanditState(state, options)) - 0.5;
+}
+
 export function scoreBanditState(
   state: Readonly<BanditArmState>,
   totalObservations: number,
@@ -90,9 +101,7 @@ export function scoreBanditState(
   options: BanditUpdateOptions = {}
 ): number {
   const decayed = decayBanditState(state, options);
-  const alpha = 1 + decayed.positiveSignals;
-  const beta = 1 + decayed.negativeSignals + Math.max(0, decayed.impressions - decayed.positiveSignals);
-  const mean = alpha / (alpha + beta);
+  const mean = meanReward(decayed);
   const observations = Math.max(1, getBanditObservationCount(decayed));
   const exploration = explorationWeight * Math.sqrt(Math.log(Math.max(2, totalObservations + 1)) / observations);
   return mean + exploration;
